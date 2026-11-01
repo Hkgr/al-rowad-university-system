@@ -154,3 +154,87 @@ resources and rebuilt frontend together. TCPDF/Cairo cache directory
 process. No new schema/SQL/permission synchronization is necessary. Existing
 Student Affairs role/grants/scopes must be valid; this increment assigns none.
 No production/release commands were executed.
+
+## Cross-origin download correction (PR #194 follow-up, 2026-11-02)
+
+The original browser acceptance above used a same-origin Vite proxy. It did not
+exercise browser CORS header visibility. On the reviewed head
+`89b5a13cae0ec5bdcb1ee1d94112cb1946684f45`, the API returned a valid PDF and
+`Content-Disposition`, but `config/cors.php` exposed no response headers. A
+cross-origin browser therefore could not read the required filename and the
+unchanged `exportStatement` correctly refused an unnamed download.
+
+Only `Content-Disposition` was added to `exposed_headers`. Origins, methods,
+allowed request headers, credentials policy and authorization remain unchanged.
+No frontend fallback filename or document-generation change was made.
+
+Actual reproduction and verification:
+
+- Before the fix, the new HTTP regression failed because
+  `Access-Control-Expose-Headers` was absent. The real React dialog also displayed
+  **لم يصل اسم ملف الإفادة المعتمد.**, retaining its input after successful PDF
+  generation.
+- The permitted browser ran the actual app at **http://localhost:5173** (already
+  an allowed origin), with `VITE_API_BASE_URL=http://127.0.0.1:8194/api`. Laravel
+  ran on **http://127.0.0.1:8194** with a separate synthetic SQLite fixture. There
+  was **no API proxy, mocked application response or changed allowed-origin
+  list** in this verification.
+- After the one-line configuration fix, explicitly retrying the same retained
+  proposal downloaded a PDF. Its server filename was **بيان_وضع_SYN-11.pdf**,
+  despite `EDITED-DOCUMENT-ONLY` inside the document. The browser saved
+  **بيان_وضع_SYN-11 (1).pdf** because the earlier file already existed. No earlier
+  download was removed or replaced.
+- The downloaded file was reopened: one A4 page, actual PDF text containing the
+  edited document number. The synthetic student's original name/number and the
+  official result/announcement timestamp remained unchanged.
+- A separate direct local HTTP check recorded status 200,
+  `Access-Control-Allow-Origin: http://localhost:5173`,
+  `Access-Control-Expose-Headers: Content-Disposition`, and the backend's UTF-8
+  filename header. This header check supplements, rather than substitutes for,
+  the actual browser download.
+- **20 Laravel tests passed, 141 assertions** (8 statement + 12 disciplinary).
+  The additions cover the actual PDF response with Origin, preflight for
+  Authorization/Content-Type, unchanged absence of credential allowance, and no
+  origin allowance for `https://unlisted.invalid`.
+- PHP syntax, changed-file Pint, Composer validation/platform requirements,
+  **12 Node/React regressions**, frontend production build and `git diff --check`
+  passed. The existing large-chunk build warning remains. No JS source was
+  modified, so the original lint diagnostics above were not changed or rerun.
+  No production or MariaDB verification;
+  this remains local SQLite acceptance. The original visual/responsive evidence
+  and its limits above are preserved.
+
+Evidence: [post-download dialog](verification/student-status-statement/cors-after.jpg),
+[sanitized origins/headers/download evidence](verification/student-status-statement/cors-evidence.json).
+No credentials or private source data are included.
+
+To reproduce locally with the disposable fixture and Laravel server configured
+as above, use a separate frontend process from `frontend`:
+
+```powershell
+$env:VITE_API_BASE_URL='http://127.0.0.1:8194/api'
+npm run dev -- --host localhost --port 5173 --strictPort
+```
+
+Use `http://localhost:5173`, not a different hostname/origin, and authenticate
+only with synthetic local Student Affairs credentials. Do not configure an API
+proxy for this CORS check. A same-origin test is not evidence of this correction.
+
+### Configuration cache on release
+
+The CORS-only follow-up changes backend configuration; it does not require a new
+frontend change. After deploying the updated backend release through the normal
+approved process, **rebuild an existing Laravel configuration cache** from its
+`backend` directory so it includes the new exposed header:
+
+```powershell
+php artisan config:cache
+```
+
+If the deployment intentionally runs without a configuration cache, remove any
+stale cache using `php artisan config:clear` instead. Follow the existing process
+for reloading long-running web workers if applicable. Do not change the origins
+or enable credentials to work around this issue. Verify a fresh allowed-origin
+PDF response and the real cross-origin browser download after release. The
+local acceptance used uncached configuration; **neither cache command nor any
+release step was executed against production**.

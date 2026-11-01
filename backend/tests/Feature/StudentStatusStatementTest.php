@@ -109,4 +109,30 @@ class StudentStatusStatementTest extends TestCase
             file_put_contents($path, $response->getContent());
         }
     }
+
+    public function test_allowed_cross_origin_pdf_exposes_its_original_arabic_filename(): void
+    {
+        $this->actingAs(Actors::actor(permissions: ['students.view']), 'sanctum');
+        $fields = $this->getJson($this->url)->json('data.fields');
+        $fields['issue_number'] = 'CORS-SYN';
+        $fields['student_number'] = 'EDITED-DOCUMENT-ONLY';
+        $response = $this->withHeaders(['Origin' => 'http://localhost:5173'])
+            ->postJson($this->url.'/pdf', $fields)->assertOk()
+            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173')
+            ->assertHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+        self::assertStringContainsString(rawurlencode('بيان_وضع_SYN-11.pdf'), $response->headers->get('Content-Disposition'));
+        self::assertStringStartsWith('%PDF-', $response->getContent());
+        self::assertFalse($response->headers->has('Access-Control-Allow-Credentials'));
+    }
+
+    public function test_cors_preflight_allows_the_existing_origin_and_does_not_allow_an_unlisted_origin(): void
+    {
+        $this->withHeaders(['Origin' => 'http://localhost:5173', 'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'authorization,content-type'])
+            ->options($this->url.'/pdf')->assertNoContent()
+            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5173')
+            ->assertHeader('Access-Control-Allow-Headers', 'authorization,content-type');
+        $this->withHeaders(['Origin' => 'https://unlisted.invalid'])
+            ->options($this->url.'/pdf')->assertNoContent()->assertHeaderMissing('Access-Control-Allow-Origin');
+    }
 }
