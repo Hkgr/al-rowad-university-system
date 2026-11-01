@@ -378,6 +378,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
         Route::get('student/attendance-overview', [StudentSelfAttendanceController::class, 'show']);
     });
     Route::get('students/{student}/profile', [StudentController::class, 'profile']);
+    Route::get('students/{student}/status-statement', [\App\Http\Controllers\Api\StudentStatusStatementController::class, 'context'])->whereNumber('student');
+    Route::post('students/{student}/status-statement/pdf', [\App\Http\Controllers\Api\StudentStatusStatementController::class, 'pdf'])->whereNumber('student');
     Route::get('students/{student}/academic-info', [StudentController::class, 'academicInfo']);
     Route::get('students/{student}/requirements', [StudentController::class, 'requirements']);
     Route::get('students/{student}/graduation-eligibility', [StudentController::class, 'graduationEligibility']);

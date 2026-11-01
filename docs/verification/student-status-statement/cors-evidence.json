@@ -1,0 +1,27 @@
+{
+  "date": "2026-11-02",
+  "reviewed_head": "89b5a13cae0ec5bdcb1ee1d94112cb1946684f45",
+  "fixture": "Synthetic SQLite and real Laravel/Sanctum; no API response interception",
+  "frontend_origin": "http://localhost:5173",
+  "api_origin": "http://127.0.0.1:8194",
+  "vite_api_base": "http://127.0.0.1:8194/api",
+  "proxy": false,
+  "before": {
+    "http_test_failure": "Header [Access-Control-Expose-Headers] not present on response.",
+    "browser_message": "لم يصل اسم ملف الإفادة المعتمد."
+  },
+  "after": {
+    "exposed_headers": "Content-Disposition",
+    "edited_document_number": "EDITED-DOCUMENT-ONLY",
+    "download_name_note": "Browser added (1) because the original filename already existed; server filename remains بيان_وضع_SYN-11.pdf",
+    "browser_download_sha256": "cb834adfd0a68c6a35a6a878f8fa629c6cee2c6fdf2e4b1bdb692ab5f27471a0",
+    "http_status": 200,
+    "allow_origin": "http://localhost:5173",
+    "content_disposition": "attachment; filename=student-status.pdf; filename*=UTF-8''%D8%A8%D9%8A%D8%A7%D9%86_%D9%88%D8%B6%D8%B9_SYN-11.pdf",
+    "browser_download_basename": "بيان_وضع_SYN-11 (1).pdf"
+  },
+  "limitations": [
+    "Local isolated SQLite; not production or MariaDB verification.",
+    "Browser run uses uncached local configuration; deployment cache commands are documented, not executed on production."
+  ]
+}

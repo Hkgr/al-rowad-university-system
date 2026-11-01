@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useOfficeNavigate as useNavigate } from '../../vice-presidency/utils/administrativeOfficePaths'
 import { motion } from 'framer-motion'
@@ -8,9 +8,11 @@ import {
 } from 'react-icons/fa'
 import TranscriptPdfExportAction from '../../academic-record/components/TranscriptPdfExportAction'
 import StudentDocuments from '../components/StudentDocuments'
+import StatusStatementDialog from '../components/StatusStatementDialog'
+import { canExtractStatusStatement } from '../lib/statusStatement'
 import DisciplinaryCasesPage from './DisciplinaryCasesPage'
 import { DISCIPLINE_ACCESS, disciplineTitle } from '../lib/discipline'
-import { canAccess } from '../../auth/auth'
+import { canAccess, getIdentity } from '../../auth/auth'
 import CourseRequirementBadges from '../../../components/academic/CourseRequirementBadges'
 
 import { API_BASE_URL } from '../../../services/apiClient'
@@ -630,6 +632,9 @@ const STATUS_STYLES = {
 export default function StudentProfilePage() {
   const { id }   = useParams()
   const navigate = useNavigate()
+  const [statementTarget, setStatementTarget] = useState(null)
+  const statementIdentity = JSON.stringify(getIdentity())
+  const closeStatement = useCallback(() => setStatementTarget(null), [])
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [loading,        setLoading]        = useState(true)
@@ -789,6 +794,7 @@ export default function StudentProfilePage() {
           <span>قائمة الطلاب</span>
         </button>
         <div className="flex items-center gap-2 flex-wrap">
+          {canExtractStatusStatement() && <button type="button" className="flex items-center gap-2 px-4 py-2 border border-primary/20 bg-primary/5 text-primary rounded-[10px] text-[13px] font-bold hover:bg-primary/10" onClick={() => setStatementTarget(`${id}:${statementIdentity}`)}>استخراج بيان وضع</button>}
           {sc.ar !== 'خريج' && (
             <div
               className="flex items-center gap-2 px-4 py-2 bg-purple-500/10 border border-purple-500/25 text-purple-700 rounded-[10px] text-[13px] font-bold hover:bg-purple-500/18 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -815,6 +821,7 @@ export default function StudentProfilePage() {
         </div>
       </div>
 
+      {statementTarget === `${id}:${statementIdentity}` && <StatusStatementDialog key={statementTarget} studentId={id} onClose={closeStatement} />}
       {avatarError && (
         <div className="bg-red-50 border border-red-200 rounded-[12px] px-5 py-3 mb-4 text-[13px] text-red-600" dir="rtl">
           ⚠ {avatarError}
