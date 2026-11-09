@@ -4,7 +4,8 @@ import { useOfficeNavigate as useNavigate } from '../../vice-presidency/utils/ad
 import { motion } from 'framer-motion'
 import { FaSpinner, FaCheckCircle, FaEdit } from 'react-icons/fa'
 
-import { API_BASE_URL } from '../../../services/apiClient'
+import { apiRequest, API_BASE_URL } from '../../../services/apiClient'
+import { loadStudentFormOptions, studentFormLoadError } from '../lib/studentFormOptions'
 const API = `${API_BASE_URL}/v1`
 
 function authHeaders() {
@@ -55,7 +56,7 @@ const EMPTY = {
   student_number: '', first_name: '', last_name: '', father_name: '', mother_name: '',
   date_of_birth: '', gender: '', address: '', phone_number: '', email: '',
   emergency_contact: '', nationality: '', notes: '',
-  academic_program_id: '', current_academic_level_id: '', student_status_id: '',
+  academic_program_id: '', student_status_id: '',
   enrollment_date: '',
 }
 
@@ -68,32 +69,22 @@ export default function EditStudentPage() {
   const [loadingStudent, setLoadingStudent] = useState(true)
   const [success, setSuccess]           = useState(null)
   const [programs, setPrograms]         = useState([])
-  const [levels, setLevels]             = useState([])
   const [statuses, setStatuses]         = useState([])
   const [studentName, setStudentName]   = useState('')
+  const [loadedFor, setLoadedFor]       = useState(null)
+  const [optionsReady, setOptionsReady] = useState(false)
+  const [retry, setRetry]               = useState(0)
 
   useEffect(() => {
-    const h = { Authorization: `Bearer ${localStorage.getItem('token')}`, Accept: 'application/json' }
-
+    let active = true
+    const abort = new AbortController()
     Promise.all([
-      fetch(`${API}/students/${id}`,     { headers: h }),
-      fetch(`${API}/academic-programs`,  { headers: h }),
-      fetch(`${API}/academic-levels`,    { headers: h }),
-      fetch(`${API}/student-statuses`,   { headers: h }),
+      apiRequest(`/v1/students/${id}`, { signal: abort.signal }),
+      loadStudentFormOptions(id, abort.signal),
     ])
-      .then(([r1, r2, r3, r4]) => {
-        if ([r1, r2, r3, r4].some(r => r.status === 401)) {
-          navigate('/login')
-          return Promise.reject('401')
-        }
-        return Promise.all([r1.json(), r2.json(), r3.json(), r4.json()])
-      })
-      .then(([student, prog, lvl, stat]) => {
-        if (!student.success) {
-          setErrors({ _global: 'الطالب غير موجود.' })
-          setLoadingStudent(false)
-          return
-        }
+      .then(([student, options]) => {
+        if (!active) return
+        if (!student.success || Number(student.data?.student_id) !== Number(id)) throw new Error('invalid_student')
         const s = student.data
         setStudentName(`${s.first_name} ${s.last_name}`)
         setForm({
@@ -111,24 +102,28 @@ export default function EditStudentPage() {
           nationality:              s.nationality             ?? '',
           notes:                    s.notes                   ?? '',
           academic_program_id:      s.academic_program_id     ?? '',
-          current_academic_level_id:s.current_academic_level_id ?? '',
           student_status_id:        s.student_status_id       ?? '',
           enrollment_date:          toDateInput(s.enrollment_date),
         })
 
-        const toArr = (d) => Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : [])
-        setPrograms(toArr(prog.data))
-        setLevels(toArr(lvl.data))
-        setStatuses(toArr(stat.data))
+        setPrograms(options.programs)
+        setStatuses(options.statuses)
+        setErrors({})
+        setOptionsReady(true)
+        setLoadedFor(id)
         setLoadingStudent(false)
       })
-      .catch((err) => {
-        if (err !== '401') {
-          setErrors({ _global: 'تعذّر تحميل البيانات. تأكد أن php artisan serve يعمل.' })
+      .catch(error => {
+        if (active && error.name !== 'AbortError') {
+          if (error.status === 401) { navigate('/login'); return }
+          setErrors({ _load: studentFormLoadError(error) })
+          setForm(EMPTY); setStudentName('')
+          setPrograms([]); setStatuses([]); setOptionsReady(false); setLoadedFor(id)
           setLoadingStudent(false)
         }
       })
-  }, [id, navigate])
+    return () => { active = false; abort.abort() }
+  }, [id, navigate, retry])
 
   const set = (field) => (e) => {
     setForm(prev => ({ ...prev, [field]: e.target.value }))
@@ -137,6 +132,7 @@ export default function EditStudentPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (!optionsReady || loadedFor !== id) return
     setSubmitting(true)
     try {
       const body = Object.fromEntries(
@@ -163,7 +159,7 @@ export default function EditStudentPage() {
   }
 
   // ── Loading ────────────────────────────────────────────────────────────────
-  if (loadingStudent) {
+  if (loadingStudent || loadedFor !== id) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center gap-3 text-primary-light text-[15px] font-medium">
         <FaSpinner className="text-[24px] animate-[spin_0.7s_linear_infinite]" />
@@ -198,6 +194,8 @@ export default function EditStudentPage() {
   // ── Form ───────────────────────────────────────────────────────────────────
   return (
     <div className="max-w-[860px] mx-auto">
+
+      {errors._load && <div role="alert" className="mb-5 rounded-[12px] border border-red-500/25 bg-red-500/6 px-5 py-3.5 text-[13.5px] text-red-600" dir="rtl">{errors._load} <button type="button" className="font-bold underline" onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</button></div>}
 
       {errors._global && (
         <div className="flex items-center gap-3 bg-red-500/6 border border-red-500/25 rounded-[12px] px-5 py-3.5 mb-5 text-[13.5px] text-red-600" dir="rtl">
@@ -241,20 +239,14 @@ export default function EditStudentPage() {
 
           {/* Academic */}
           <Section title="المعلومات الأكاديمية • Academic" />
-          <div className="grid grid-cols-3 max-[720px]:grid-cols-2 max-[480px]:grid-cols-1 gap-4 mb-5">
-            <Field label="البرنامج الأكاديمي" id="academic_program_id" req err={errors.academic_program_id}>
+          <div className="grid grid-cols-2 max-[480px]:grid-cols-1 gap-4 mb-5">
+            <Field label="البرنامج الأكاديمي" id="academic_program_id" req err={errors.academic_program_id || (optionsReady && !programs.length ? 'لا توجد برامج متاحة ضمن نطاقك.' : '')}>
               <select id="academic_program_id" className={inputCls(errors.academic_program_id)} value={form.academic_program_id} onChange={set('academic_program_id')} dir="rtl">
                 <option value="">اختر البرنامج</option>
                 {programs.map(p => <option key={p.academic_program_id} value={p.academic_program_id}>{p.program_name}</option>)}
               </select>
             </Field>
-            <Field label="المرحلة الدراسية" id="current_academic_level_id" req err={errors.current_academic_level_id}>
-              <select id="current_academic_level_id" className={inputCls(errors.current_academic_level_id)} value={form.current_academic_level_id} onChange={set('current_academic_level_id')} dir="rtl">
-                <option value="">اختر المرحلة</option>
-                {levels.map(l => <option key={l.academic_level_id} value={l.academic_level_id}>{l.level_name}</option>)}
-              </select>
-            </Field>
-            <Field label="الحالة الدراسية" id="student_status_id" req err={errors.student_status_id}>
+            <Field label="الحالة الدراسية" id="student_status_id" req err={errors.student_status_id || (optionsReady && !statuses.length ? 'لا توجد حالات طلاب متاحة.' : '')}>
               <select id="student_status_id" className={inputCls(errors.student_status_id)} value={form.student_status_id} onChange={set('student_status_id')} dir="rtl">
                 <option value="">اختر الحالة</option>
                 {statuses.map(s => <option key={s.student_status_id} value={s.student_status_id}>{s.status_name}</option>)}
@@ -305,7 +297,7 @@ export default function EditStudentPage() {
           </button>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !optionsReady}
             className="flex items-center gap-2 px-7 py-[11px] bg-gradient-to-br from-amber-500 to-amber-600 text-white rounded-[12px] text-[14px] font-bold cursor-pointer shadow-[0_4px_16px_rgba(245,158,11,0.35)] transition-all duration-[220ms] disabled:opacity-60 disabled:cursor-not-allowed hover:not-disabled:-translate-y-0.5 hover:not-disabled:shadow-[0_8px_24px_rgba(245,158,11,0.45)]"
             dir="rtl"
           >

@@ -573,6 +573,7 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
     |--------------------------------------------------------------------------
     */
 
+    Route::get('students/form-options', \App\Http\Controllers\Api\StudentFormOptionsController::class);
     Route::apiResource('students', StudentController::class);
     Route::apiResource('student-academic-terms', StudentAcademicTermController::class)
         ->only(['index', 'show', 'store', 'update', 'destroy']);
