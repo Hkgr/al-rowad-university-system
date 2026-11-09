@@ -65,7 +65,6 @@ export default function AddStudentPage() {
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess]       = useState(null)
   const [programs, setPrograms] = useState([])
-  const [levels, setLevels]     = useState([])
   const [statuses, setStatuses] = useState([])
   const [optionsReady, setOptionsReady] = useState(false)
   const [retry, setRetry] = useState(0)
@@ -80,7 +79,16 @@ export default function AddStudentPage() {
     loadStudentFormOptions(null, abort.signal)
       .then(data => {
         if (!active) return
-        setPrograms(data.programs); setLevels(data.levels); setStatuses(data.statuses); setOptionsReady(true)
+        // The lookup orders active levels by level_order, then ID.
+        // New students start at its first level without a manual level control.
+        const initialLevelId = data.levels[0]?.academic_level_id
+        if (!initialLevelId) {
+          setOptionsReady(false)
+          setErrors(previous => ({ ...previous, _load: 'لا توجد مرحلة دراسية أولية فعّالة لبدء تسجيل الطالب. راجع إعدادات المراحل الدراسية ثم أعد المحاولة.' }))
+          return
+        }
+        setForm(previous => ({ ...previous, current_academic_level_id: initialLevelId }))
+        setPrograms(data.programs); setStatuses(data.statuses); setOptionsReady(true)
         setErrors(previous => ({ ...previous, _load: '' }))
       })
       .catch(error => {
@@ -105,7 +113,6 @@ export default function AddStudentPage() {
     if (!form.father_name.trim())           e.father_name             = 'اسم الأب مطلوب'
     if (!form.national_id.trim())           e.national_id             = 'رقم الهوية مطلوب'
     if (!form.academic_program_id)          e.academic_program_id     = 'اختر البرنامج الأكاديمي'
-    if (!form.current_academic_level_id)    e.current_academic_level_id = 'اختر المرحلة الدراسية'
     if (!form.student_status_id)            e.student_status_id       = 'اختر الحالة'
     if (!form.enrollment_date)              e.enrollment_date         = 'تاريخ الالتحاق مطلوب'
     return e
@@ -261,17 +268,11 @@ export default function AddStudentPage() {
             </div>
 
             <Section title="المعلومات الأكاديمية • Academic" />
-            <div className="grid grid-cols-3 max-[720px]:grid-cols-2 max-[480px]:grid-cols-1 gap-4 mb-5">
+            <div className="grid grid-cols-2 max-[480px]:grid-cols-1 gap-4 mb-5">
               <Field label="البرنامج الأكاديمي" id="academic_program_id" req err={errors.academic_program_id || (optionsReady && !programs.length ? 'لا توجد برامج متاحة ضمن نطاقك.' : '')}>
                 <select id="academic_program_id" className={inputCls(errors.academic_program_id)} value={form.academic_program_id} onChange={set('academic_program_id')} dir="rtl">
                   <option value="">اختر البرنامج</option>
                   {programs.map(p => <option key={p.academic_program_id} value={p.academic_program_id}>{p.program_name}</option>)}
-                </select>
-              </Field>
-              <Field label="المرحلة الدراسية" id="current_academic_level_id" req err={errors.current_academic_level_id}>
-                <select id="current_academic_level_id" className={inputCls(errors.current_academic_level_id)} value={form.current_academic_level_id} onChange={set('current_academic_level_id')} dir="rtl">
-                  <option value="">اختر المرحلة</option>
-                  {levels.map(l => <option key={l.academic_level_id} value={l.academic_level_id}>{l.level_name}</option>)}
                 </select>
               </Field>
               <Field label="الحالة الدراسية" id="student_status_id" req err={errors.student_status_id || (optionsReady && !statuses.length ? 'لا توجد حالات طلاب متاحة.' : '')}>
@@ -357,3 +358,4 @@ export default function AddStudentPage() {
       </div>
   )
 }
+
