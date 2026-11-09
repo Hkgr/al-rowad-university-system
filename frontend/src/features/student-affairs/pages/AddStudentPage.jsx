@@ -3,8 +3,10 @@ import { useOfficeNavigate as useNavigate } from '../../vice-presidency/utils/ad
 import { motion, AnimatePresence } from 'framer-motion'
 import { FaSpinner, FaCheckCircle, FaUserPlus, FaFolderOpen, FaListUl, FaFileExcel } from 'react-icons/fa'
 import { canAccess, hasPermission, PERMISSIONS } from '../../auth/auth'
+import { API_BASE_URL } from '../../../services/apiClient'
+import { loadStudentFormOptions, studentFormLoadError } from '../lib/studentFormOptions'
 
-const API = `${import.meta.env.VITE_API_BASE_URL || 'https://rust.alrowaduni.edu.sy/api'}/v1`
+const API = `${API_BASE_URL}/v1`
 
 function authHeaders() {
   return {
@@ -65,36 +67,30 @@ export default function AddStudentPage() {
   const [programs, setPrograms] = useState([])
   const [levels, setLevels]     = useState([])
   const [statuses, setStatuses] = useState([])
+  const [optionsReady, setOptionsReady] = useState(false)
+  const [retry, setRetry] = useState(0)
   const navigate                = useNavigate()
   const canImportMinistry = canAccess({ assignedPermissions: [PERMISSIONS.admissionsManage], actualUniversityScope: true })
   const canCreateManualStudent = hasPermission(PERMISSIONS.studentsView) && hasPermission(PERMISSIONS.studentsManage)
 
   useEffect(() => {
     if (!canCreateManualStudent) return undefined
-    const h = { Authorization: `Bearer ${localStorage.getItem('token')}`, Accept: 'application/json' }
-    Promise.all([
-      fetch(`${API}/academic-programs`, { headers: h }),
-      fetch(`${API}/academic-levels`,   { headers: h }),
-      fetch(`${API}/student-statuses`,  { headers: h }),
-    ])
-      .then(([r1, r2, r3]) => {
-        if (r1.status === 401 || r2.status === 401 || r3.status === 401) {
-          navigate('/login')
-          return Promise.reject('401')
-        }
-        return Promise.all([r1.json(), r2.json(), r3.json()])
+    let active = true
+    const abort = new AbortController()
+    loadStudentFormOptions(null, abort.signal)
+      .then(data => {
+        if (!active) return
+        setPrograms(data.programs); setLevels(data.levels); setStatuses(data.statuses); setOptionsReady(true)
+        setErrors(previous => ({ ...previous, _load: '' }))
       })
-      .then(([p, l, s]) => {
-        const toArr = (d) => Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : [])
-        setPrograms(toArr(p.data))
-        setLevels(toArr(l.data))
-        setStatuses(toArr(s.data))
+      .catch(error => {
+        if (!active || error.name === 'AbortError') return
+        if (error.status === 401) { navigate('/login'); return }
+        setOptionsReady(false)
+        setErrors(previous => ({ ...previous, _load: studentFormLoadError(error) }))
       })
-      .catch((err) => {
-        if (err !== '401')
-setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. تحقق من رابط الـ API أو صلاحية الاتصال بالسيرفر.' }))
-            })
-  }, [canCreateManualStudent, navigate])
+    return () => { active = false; abort.abort() }
+  }, [canCreateManualStudent, navigate, retry])
 
   const set = (field) => (e) => {
     setForm(prev => ({ ...prev, [field]: e.target.value }))
@@ -117,6 +113,7 @@ setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. ت
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (!optionsReady) return
     const v = validate()
     if (Object.keys(v).length) { setErrors(v); return }
     setSubmitting(true)
@@ -192,7 +189,7 @@ setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. ت
 
         {errors._load && (
           <div className="flex items-center gap-3 bg-red-500/6 border border-red-500/25 rounded-[12px] px-5 py-3.5 mb-5 text-[13.5px] text-red-600" dir="rtl">
-            ⚠ {errors._load}
+            ⚠ {errors._load} <button type="button" className="font-bold underline" onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</button>
           </div>
         )}
 
@@ -265,7 +262,7 @@ setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. ت
 
             <Section title="المعلومات الأكاديمية • Academic" />
             <div className="grid grid-cols-3 max-[720px]:grid-cols-2 max-[480px]:grid-cols-1 gap-4 mb-5">
-              <Field label="البرنامج الأكاديمي" id="academic_program_id" req err={errors.academic_program_id}>
+              <Field label="البرنامج الأكاديمي" id="academic_program_id" req err={errors.academic_program_id || (optionsReady && !programs.length ? 'لا توجد برامج متاحة ضمن نطاقك.' : '')}>
                 <select id="academic_program_id" className={inputCls(errors.academic_program_id)} value={form.academic_program_id} onChange={set('academic_program_id')} dir="rtl">
                   <option value="">اختر البرنامج</option>
                   {programs.map(p => <option key={p.academic_program_id} value={p.academic_program_id}>{p.program_name}</option>)}
@@ -277,7 +274,7 @@ setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. ت
                   {levels.map(l => <option key={l.academic_level_id} value={l.academic_level_id}>{l.level_name}</option>)}
                 </select>
               </Field>
-              <Field label="الحالة الدراسية" id="student_status_id" req err={errors.student_status_id}>
+              <Field label="الحالة الدراسية" id="student_status_id" req err={errors.student_status_id || (optionsReady && !statuses.length ? 'لا توجد حالات طلاب متاحة.' : '')}>
                 <select id="student_status_id" className={inputCls(errors.student_status_id)} value={form.student_status_id} onChange={set('student_status_id')} dir="rtl">
                   <option value="">اختر الحالة</option>
                   {statuses.map(s => <option key={s.student_status_id} value={s.student_status_id}>{s.status_name}</option>)}
@@ -337,7 +334,7 @@ setErrors(prev => ({ ...prev, _load: 'تعذّر تحميل البيانات. ت
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !optionsReady}
               className="flex items-center gap-2.5 px-7 py-[11px] bg-gradient-to-br from-primary to-primary-dark text-white rounded-[12px] text-[14px] font-bold cursor-pointer transition-all duration-[220ms] shadow-[0_4px_16px_rgba(86,153,51,0.35)] disabled:opacity-60 disabled:cursor-not-allowed"
               dir="rtl"
             >
