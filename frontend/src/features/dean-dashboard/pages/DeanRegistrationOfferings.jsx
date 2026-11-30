@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FaPaperPlane, FaPlus, FaSpinner, FaTimes } from 'react-icons/fa'
+import { FaCheck, FaPaperPlane, FaPlus, FaSpinner, FaTimes } from 'react-icons/fa'
 import { apiRequest } from '../../../services/apiClient'
 import { hasPermission, PERMISSIONS } from '../../auth/auth'
 import DeanConfirmDialog from '../components/DeanConfirmDialog'
 import DeanTimetableDialog from '../components/DeanTimetableDialog'
 import DeanPreviousFailuresDialog from '../components/DeanPreviousFailuresDialog'
+import TeacherAssignmentManagerModal from '../components/TeacherAssignmentManagerModal'
 import OfficialTimetable from '../../registration-requests/OfficialTimetable'
+import { calendarApi } from '../../academic-calendar/academicCalendarApi'
+import {
+  ROW_GROUPS,
+  ROW_TONES,
+  buildSendPlan,
+  groupCounts,
+  offeringRowState,
+  progressSteps,
+  registrationWindowFor,
+  shortDate,
+  suggestedSemesterId,
+} from '../utils/deanOfferingRowState'
 import { firstApiErrorMessage, offeringStatusLabel, displayValue } from '../utils/teacherDisplay'
 import CourseRequirementBadges from '../../../components/academic/CourseRequirementBadges'
 import {
   instructorCoverageComplete,
-  instructorCoverageReadyToSend,
   instructorCoverageSummary,
   instructorRoleTeacherName,
 } from '../utils/courseOfferingDisplay'
@@ -53,46 +65,53 @@ import {
 // The one governed path for semester offerings, in the order the server enforces it.
 const DEAN_OFFERING_STEPS = [
   {
-    title: 'التقويم أولًا',
-    text: 'ينشر النائب العلمي بداية الفصل وموعد «تسجيل المقررات» في التقويم الأكاديمي. لا يستطيع الطلاب التسجيل خارج هذا الموعد حتى لو اعتُمد الطرح.',
-  },
-  {
-    title: 'تجهيز المواد',
-    text: 'اختر السنة والفصل والبرنامج والخطة. في الفصلين الأول والثاني تدخل كل المواد الإجبارية في التجهيز تلقائيًا، وتختار أنت المواد الاختيارية. في الفصل الصيفي تحدد كل مادة بنفسك.',
-  },
-  {
-    title: 'حفظ التجهيز',
-    text: 'اضغط «حفظ التجهيز». تُحفظ المواد مغلقة كمسودة، ولا يراها الطلاب بعد.',
+    title: 'اختيار المواد',
+    text: 'في الفصلين الأول والثاني تدخل كل المواد الإجبارية تلقائيًا. أضف الاختيارية بـ«إضافة مادة» أو «إضافة الخطة الإرشادية»، ثم احفظ. في الفصل الصيفي تحدد كل مادة بنفسك.',
   },
   {
     title: 'تكليف المدرسين',
-    text: 'اضغط «إدارة الطرح» بجانب المادة، ثم «إدارة تكليف المدرسين»، واقترح مدرسًا لكل جزء تتطلبه المادة (نظري أو عملي). يصبح التكليف نافذًا بعد موافقة النائب العلمي.',
+    text: 'اضغط «كلّف مدرسًا» في صف المادة واقترح مدرسًا لكل جزء تتطلبه (نظري أو عملي). يصبح التكليف نافذًا بعد موافقة النائب العلمي.',
   },
   {
     title: 'الإرسال للاعتماد العلمي',
-    text: 'اضغط «إرسال للاعتماد العلمي». يمكنك الإرسال بعد اقتراح المدرس دون انتظار اعتماده؛ يعتمد النائب العلمي التكليف أولًا ثم الطرح.',
-  },
-  {
-    title: 'المادة بلا مدرس',
-    text: 'المادة الإجبارية بلا مدرس يُرسل لها تلقائيًا «طلب فتح استثنائي»، ويحتاج موافقة النائب العلمي والنائب الإداري معًا. المادة الاختيارية بلا مدرس لا تُرسل حتى تكلّف لها مدرسًا.',
+    text: 'يكفي أن يكون المدرس مقترحًا؛ يعتمد النائب العلمي التكليف أولًا ثم الطرح. المادة الإجبارية بلا مدرس تُرسل كطلب فتح استثنائي يحتاج موافقة النائبين العلمي والإداري، والاختيارية بلا مدرس لا تُرسل.',
   },
   {
     title: 'الاعتماد والفتح',
-    text: 'عند الاعتماد تُفتح المادة للتسجيل تلقائيًا. إذا أُعيد الطرح مع سبب فعدّله ثم اضغط «تصحيح وإعادة الإرسال».',
+    text: 'عند الاعتماد تُفتح المادة للتسجيل تلقائيًا. إذا أُعيدت يظهر سبب الإعادة في صفها؛ عدّلها ثم اضغط «تصحيح وإعادة الإرسال».',
   },
   {
-    title: 'بعد فتح التسجيل',
-    text: 'يختار الطالب مواده ضمن حده الأعظمي من الساعات ويرسل طلبه، وتتابع الطلبات من «طلبات تسجيل الطلاب».',
+    title: 'تسجيل الطلاب',
+    text: 'يسجّل الطلاب خلال موعد «تسجيل المقررات» المنشور في التقويم الأكاديمي فقط، وتتابع طلباتهم من «طلبات تسجيل الطلاب».',
   },
 ]
 
-const DEAN_OFFERING_STATUS_HELP = [
-  ['غير محفوظ', 'المادة في التجهيز ولم تُحفظ بعد.'],
-  ['بانتظار اكتمال التكليف', 'ينقصها مدرس لجزء مطلوب؛ اقترح مدرسًا قبل الإرسال.'],
-  ['التكليف بانتظار النائب العلمي', 'المدرس مقترح ويمكنك إرسال الطرح الآن.'],
-  ['محفوظ — مغلق', 'التكليف مكتمل والطرح جاهز للإرسال أو بانتظار الاعتماد.'],
-  ['مفتوح', 'اعتُمد الطرح وصار متاحًا لتسجيل الطلاب.'],
-]
+const ROW_ACTION_LABELS = {
+  assign: 'كلّف مدرسًا',
+  submit: 'أرسل للاعتماد',
+  resubmit: 'تصحيح وإعادة الإرسال',
+  view: 'عرض',
+}
+
+const SELECTION_STORAGE_KEY = 'dean.registrationOfferings.selection'
+
+function readStoredSelection() {
+  try {
+    return JSON.parse(window.localStorage.getItem(SELECTION_STORAGE_KEY) || 'null')
+  } catch {
+    return null
+  }
+}
+
+function storeSelection(selection) {
+  try {
+    window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(selection))
+  } catch {
+    // Storage may be unavailable (private mode); remembering the choice is optional.
+  }
+}
+
+const hasOption = (list, key, value) => Boolean(value) && (list ?? []).some(item => String(item[key]) === String(value))
 
 async function fetchCurrentClosureRequests(levels) {
   const ids = openOfferingIds(levels)
@@ -180,7 +199,6 @@ function CourseCard({
   onToggleSelection,
   onManageOffering,
   onManageInstructors,
-  onManageTimetable,
   onRequestException,
   onResubmitException,
   onRequestClosure,
@@ -575,7 +593,6 @@ export default function DeanRegistrationOfferings() {
   const [pendingPlan, setPendingPlan] = useState(null)
   const planVersionId = planChoice?.programId === programId ? planChoice.id : ''
   const [levels, setLevels] = useState([])
-  const [summary, setSummary] = useState({})
   const [draftIds, setDraftIds] = useState([])
   const [minimumEnrollments, setMinimumEnrollments] = useState({})
   const [minimumReviews, setMinimumReviews] = useState([])
@@ -595,6 +612,15 @@ export default function DeanRegistrationOfferings() {
   const [addLevel, setAddLevel] = useState(null)
   const [timetableEditor, setTimetableEditor] = useState(null)
   const savingRef = useRef(false)
+  const canManageTeachers = hasPermission(PERMISSIONS.teachingStaffManage)
+    || hasPermission(PERMISSIONS.teachingAssignmentsManage)
+  const [filterGroup, setFilterGroup] = useState('all')
+  const [expandedRowId, setExpandedRowId] = useState(null)
+  const [assignOfferingId, setAssignOfferingId] = useState(null)
+  const [sendPlan, setSendPlan] = useState(null)
+  const [calendar, setCalendar] = useState({ yearId: '', events: [] })
+  // Once the dean picks a semester, the calendar suggestion never overrides it.
+  const semesterTouchedRef = useRef(false)
 
   const goToLogin = useCallback(() => navigate('/login', { replace: true }), [navigate])
 
@@ -662,8 +688,24 @@ export default function DeanRegistrationOfferings() {
           academic_programs: data.filter_options?.academic_programs ?? [],
         })
         setCollege(data.college ?? null)
-        const currentYear = (data.filter_options?.academic_years ?? []).find(year => year.is_current)
-        if (currentYear) setYearId(String(currentYear.academic_year_id))
+        // Land on a ready view: the dean's last selection when it is still
+        // valid, otherwise the current year; a single program is preselected.
+        const filterOptions = data.filter_options ?? {}
+        const stored = readStoredSelection()
+        const currentYear = (filterOptions.academic_years ?? []).find(year => year.is_current)
+        if (stored && hasOption(filterOptions.academic_years, 'academic_year_id', stored.yearId)) {
+          setYearId(String(stored.yearId))
+          if (hasOption(filterOptions.semesters, 'semester_id', stored.semesterId)) {
+            semesterTouchedRef.current = true
+            setSemesterId(String(stored.semesterId))
+          }
+          if (hasOption(filterOptions.departments, 'department_id', stored.departmentId)) setDepartmentId(String(stored.departmentId))
+          if (hasOption(filterOptions.academic_programs, 'academic_program_id', stored.programId)) setProgramId(String(stored.programId))
+        } else if (currentYear) {
+          setYearId(String(currentYear.academic_year_id))
+        }
+        const allPrograms = filterOptions.academic_programs ?? []
+        if (allPrograms.length === 1) setProgramId(String(allPrograms[0].academic_program_id))
       } catch (requestError) {
         if (!active) return
         setError(handleRequestError(
@@ -702,7 +744,6 @@ export default function DeanRegistrationOfferings() {
         setLevels(data.levels ?? [])
         setPlanOptions(data.plan_options ?? [])
         setResolvedPlanId(data.academic_plan_version_id ?? null)
-        setSummary(data.summary ?? {})
         setMinimumEnrollments(existingGovernanceMinimums(data.levels ?? []))
         setCollege(data.college ?? null)
         setContext({
@@ -774,9 +815,33 @@ export default function DeanRegistrationOfferings() {
     finally { setMinimumReviewBusy(current => ({ ...current, [id]: false })) }
   }
 
+  // The year's published calendar: the "course registration" window shown to
+  // the dean, and the semester to preselect when none was chosen yet.
   useEffect(() => {
+    if (!yearId) return undefined
+    let active = true
+    calendarApi.events(false, { academic_year_id: yearId })
+      .then(response => {
+        if (!active) return
+        const events = Array.isArray(response?.data) ? response.data : (response?.data?.data ?? [])
+        setCalendar({ yearId: String(yearId), events })
+        const suggestion = suggestedSemesterId(events)
+        if (suggestion && !semesterTouchedRef.current && hasOption(options.semesters, 'semester_id', suggestion)) {
+          setSemesterId(current => current || suggestion)
+        }
+      })
+      .catch(() => { if (active) setCalendar({ yearId: String(yearId), events: [] }) })
+    return () => { active = false }
+  }, [options.semesters, yearId])
+
+  useEffect(() => {
+    if (yearId) storeSelection({ yearId, semesterId, departmentId, programId })
+  }, [departmentId, programId, semesterId, yearId])
+
+  useEffect(() => {
+    setFilterGroup('all')
+    setExpandedRowId(null)
     setDraftIds([])
-    setSummary({})
     setMinimumEnrollments({})
     setPrepareErrors({})
     setClosureByOffering({})
@@ -818,6 +883,34 @@ export default function DeanRegistrationOfferings() {
     [levels, preparationDraftIds],
   )
 
+  const registrationWindow = useMemo(
+    () => (calendar.yearId === String(yearId) && semesterId ? registrationWindowFor(calendar.events, semesterId) : null),
+    [calendar, semesterId, yearId],
+  )
+  const rowStates = useMemo(
+    () => new Map(actualTermRows.map(row => [
+      row.program_course_id,
+      offeringRowState(row, semesterCode, minimumEnrollments[row.program_course_id]),
+    ])),
+    [actualTermRows, minimumEnrollments, semesterCode],
+  )
+  const counts = useMemo(
+    () => groupCounts(actualTermRows, semesterCode, minimumEnrollments),
+    [actualTermRows, minimumEnrollments, semesterCode],
+  )
+  const progress = useMemo(
+    () => progressSteps(actualTermRows, semesterCode, registrationWindow, minimumEnrollments),
+    [actualTermRows, minimumEnrollments, registrationWindow, semesterCode],
+  )
+  const nextSendPlan = useMemo(
+    () => buildSendPlan(actualTermRows, semesterCode, minimumEnrollments),
+    [actualTermRows, minimumEnrollments, semesterCode],
+  )
+  const sendableCount = nextSendPlan.submit.length + nextSendPlan.exception.length
+  const visibleRows = filterGroup === 'all'
+    ? actualTermRows
+    : actualTermRows.filter(row => rowStates.get(row.program_course_id)?.group === filterGroup)
+
   const yearName = context.academic_year?.year_name
     || options.academic_years.find(year => String(year.academic_year_id) === String(yearId))?.year_name
   const semesterName = context.semester?.semester_name
@@ -842,10 +935,36 @@ export default function DeanRegistrationOfferings() {
     showNotice(result.notice, 'success')
   }
 
+  function openAssignment(offeringId) {
+    if (!canManageTeachers) {
+      navigate(`/dean/courses/${offeringId}`)
+      return
+    }
+    setAssignOfferingId(offeringId)
+  }
+
+  function runRowAction(row, action) {
+    const offeringId = row.offering?.course_offering_id
+    if (!offeringId) return
+    if (action === 'assign') openAssignment(offeringId)
+    else if (action === 'submit' || action === 'resubmit') void submitGovernance(row)
+    else if (action === 'view') navigate(`/dean/courses/${offeringId}`)
+  }
+
+  async function afterAssignmentSaved() {
+    setAssignOfferingId(null)
+    try {
+      await reloadCatalog()
+      showNotice('تم إرسال طلب التكليف إلى النائب العلمي. يمكنك الآن إرسال المادة للاعتماد دون انتظار اعتماد التكليف.')
+    } catch {
+      setCatalogRefreshRequired(true)
+    }
+  }
+
   function addCourseToDraft(row) {
     setDraftIds(current => uniqueProgramCourseIds([...(current ?? []), row.program_course_id]))
     const code = displayValue(row.course?.course_code)
-    showNotice(`تمت إضافة ${code} إلى التجهيز. اضغط «حفظ التجهيز» لإنشاء الطرح الفعلي.`)
+    showNotice(`تمت إضافة ${code}. احفظ المواد من الزر أسفل الجدول.`)
     setAddLevel(null)
   }
 
@@ -872,8 +991,7 @@ export default function DeanRegistrationOfferings() {
         onSubmitGovernance={item => { void submitGovernance(item) }}
         onToggleSelection={(item, selected) => { void updateGovernanceSelection(item, selected) }}
         onManageOffering={id => navigate(`/dean/courses/${id}`)}
-        onManageInstructors={id => navigate(`/dean/courses/${id}`)}
-        onManageTimetable={offering => setTimetableEditor(offering)}
+        onManageInstructors={id => openAssignment(id)}
         onRequestException={item => {
           setExceptionReason('')
           setConfirm({
@@ -1051,7 +1169,6 @@ export default function DeanRegistrationOfferings() {
     setLevels(data.levels ?? [])
     setPlanOptions(data.plan_options ?? [])
     setResolvedPlanId(data.academic_plan_version_id ?? null)
-    setSummary(data.summary ?? {})
     setMinimumEnrollments(existingGovernanceMinimums(data.levels ?? []))
     setCollege(data.college ?? null)
     setContext({
@@ -1070,15 +1187,13 @@ export default function DeanRegistrationOfferings() {
     })))
   }
 
-  async function sendAllToVicePresident() {
+  // Executes the plan the dean confirmed (see buildSendPlan); nothing outside
+  // it is sent. The server re-validates every request.
+  async function sendAllToVicePresident(plan) {
     if (savingRef.current) return
-    const rows = actualTermRows.filter(row => (
-      row.offering
-      && row.offering.status === 'closed'
-      && governanceProposalEditable(row.offering.semester_offering_governance)
-    ))
-    if (rows.length === 0) {
-      showNotice('لا توجد مسودات للإرسال. المواد المفتوحة لا تُرسل مرة ثانية.', 'warning')
+    if (!plan || plan.submit.length + plan.exception.length === 0) {
+      showNotice('لا يوجد ما يُرسل الآن. المواد المفتوحة أو المرسلة سابقًا لا تُرسل مرة ثانية.', 'warning')
+      setSendPlan(null)
       return
     }
 
@@ -1088,64 +1203,58 @@ export default function DeanRegistrationOfferings() {
     setError('')
     let sent = 0
     let exceptions = 0
-    let skipped = 0
     const failed = []
 
     try {
-      for (const row of rows) {
+      for (const row of plan.submit) {
         const offering = row.offering
-        // Ready = teachers approved, or proposed and sent along with the
-        // offering; the scientific VP approves the assignment, then the offering.
-        const complete = instructorCoverageReadyToSend(offering)
-        const mandatory = isRegularMandatoryCourse(row, semesterCode)
         try {
-          if (complete) {
-            const minimum = minimumEnrollments[row.program_course_id]
-            await apiRequest(`/v1/dean/registration-offerings/${offering.course_offering_id}/proposal`, {
-              method: 'PUT',
+          const minimum = minimumEnrollments[row.program_course_id]
+          await apiRequest(`/v1/dean/registration-offerings/${offering.course_offering_id}/proposal`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              is_selected: true,
+              minimum_enrollment: minimum === '' || minimum == null ? null : Number(minimum),
+            }),
+          })
+          await apiRequest(`/v1/dean/registration-offerings/${offering.course_offering_id}/submit`, { method: 'POST' })
+          sent += 1
+        } catch {
+          failed.push(displayValue(row.course?.course_code))
+        }
+      }
+      for (const row of plan.exception) {
+        const offering = row.offering
+        const existing = offering.exceptional_opening_request
+        try {
+          if (existing?.status === 'returned') {
+            await apiRequest(`/v1/dean/course-offering-exceptions/${existing.course_offering_exception_request_id}/resubmit`, {
+              method: 'POST',
+              body: JSON.stringify({ reason: exceptionReason }),
+            })
+          } else {
+            await apiRequest('/v1/dean/course-offering-exceptions', {
+              method: 'POST',
               body: JSON.stringify({
-                is_selected: true,
-                minimum_enrollment: minimum === '' || minimum == null ? null : Number(minimum),
+                course_offering_id: offering.course_offering_id,
+                reason: exceptionReason,
               }),
             })
-            await apiRequest(`/v1/dean/registration-offerings/${offering.course_offering_id}/submit`, { method: 'POST' })
-            sent += 1
-          } else if (mandatory) {
-            const existing = offering.exceptional_opening_request
-            if (existing && !['returned', 'superseded'].includes(existing.status)) {
-              skipped += 1
-              continue
-            }
-            if (existing?.status === 'returned') {
-              await apiRequest(`/v1/dean/course-offering-exceptions/${existing.course_offering_exception_request_id}/resubmit`, {
-                method: 'POST',
-                body: JSON.stringify({ reason: exceptionReason }),
-              })
-            } else {
-              await apiRequest('/v1/dean/course-offering-exceptions', {
-                method: 'POST',
-                body: JSON.stringify({
-                  course_offering_id: offering.course_offering_id,
-                  reason: exceptionReason,
-                }),
-              })
-            }
-            exceptions += 1
-          } else {
-            skipped += 1
           }
+          exceptions += 1
         } catch {
           failed.push(displayValue(row.course?.course_code))
         }
       }
       await reloadCatalog()
-      const parts = [`تم إرسال ${sent} طرحاً للاعتماد العلمي`]
-      if (exceptions) parts.push(`${exceptions} استثناء تلقائي لمواد إجبارية بلا مدرس`)
-      if (skipped) parts.push(`${skipped} لم تُرسل لأنها اختيارية بلا مدرس أو سبق إرسالها`)
+      const parts = [`تم إرسال ${sent} مادة للاعتماد العلمي`]
+      if (exceptions) parts.push(`${exceptions} طلب فتح استثنائي لمواد إجبارية بلا مدرس`)
+      if (plan.skipped.length) parts.push(`${plan.skipped.length} لم تُرسل (تجدها بتصفية «ينقصها مدرس» أو «جاهزة للإرسال»)`)
       if (failed.length) parts.push(`تعذّر إرسال: ${failed.join('، ')}`)
       showNotice(parts.join('. '), failed.length ? 'warning' : 'success')
     } finally {
       savingRef.current = false
+      setSendPlan(null)
       setBusyIds(current => {
         const next = { ...current }
         delete next.bulk
@@ -1243,12 +1352,142 @@ export default function DeanRegistrationOfferings() {
     )
   }
 
+  // One view model per prepared row, shared by the desktop table and the mobile cards.
+  function rowView(row) {
+    const offering = row.offering
+    const state = rowStates.get(row.program_course_id)
+    const action = state.action === 'assign' && !canManageTeachers ? 'view' : state.action
+    const coverage = offering?.instructor_coverage
+    const pendingRoles = offering?.pending_assignment_roles ?? []
+    const minimum = minimumEnrollments[row.program_course_id] ?? ''
+    const busy = Boolean(busyIds.bulk || (offering && busyIds[`off-${offering.course_offering_id}`]))
+    return {
+      state,
+      action,
+      minimum,
+      busy,
+      sendBlocked: (action === 'submit' || action === 'resubmit')
+        && (!canManageLocal || (state.needsMinimum && !(Number(minimum) >= 1))),
+      expanded: expandedRowId === row.program_course_id,
+      failuresCount: failuresForCurrentProgram[String(row.course?.course_id)]?.students_count ?? 0,
+      teachers: (coverage?.required_roles ?? []).map(role => {
+        const name = instructorRoleTeacherName(coverage, role)
+        const label = role === 'practical' ? 'عملي' : 'نظري'
+        return `${label}: ${name || (pendingRoles.includes(role) ? 'مقترح — بانتظار النائب العلمي' : '—')}`
+      }),
+    }
+  }
+
+  function renderCourseName(row, view) {
+    return (
+      <>
+        <span className="font-mono font-black text-primary-dark">{displayValue(row.course?.course_code)}</span>
+        <span className="block font-bold text-text-dark">{displayValue(row.course?.course_name)}</span>
+        {view.failuresCount > 0 ? (
+          <button
+            type="button"
+            className="block mt-1 text-[12px] font-bold text-amber-800 hover:underline"
+            onClick={() => setFailuresDialogRow(row)}
+          >
+            راسبون سابقاً: {view.failuresCount} — عرض
+          </button>
+        ) : null}
+      </>
+    )
+  }
+
+  function renderRowStatus(view) {
+    return (
+      <>
+        <span className={`inline-block rounded-full border px-2 py-0.5 text-[11.5px] font-bold ${ROW_TONES[view.state.tone]}`}>
+          {view.state.label}
+        </span>
+        {view.state.hint ? <span className="mt-1 block text-[11.5px] text-text-light">{view.state.hint}</span> : null}
+      </>
+    )
+  }
+
+  function renderTeachers(view) {
+    return view.teachers.length ? view.teachers.map(name => <span key={name} className="block">{name}</span>) : '—'
+  }
+
+  function renderRowActions(row, view) {
+    const offering = row.offering
+    const { action, state } = view
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {state.needsMinimum && canManageLocal ? (
+          <label className="flex items-center gap-1 text-[11.5px] font-bold text-text-dark">
+            الحد الأدنى
+            <input
+              type="number"
+              min="1"
+              className="w-16 rounded-[8px] border border-primary/20 px-2 py-1 text-[12.5px]"
+              value={view.minimum}
+              onChange={event => setMinimumEnrollments(current => ({ ...current, [row.program_course_id]: event.target.value }))}
+              disabled={view.busy}
+              aria-label={`الحد الأدنى للتسجيل في ${displayValue(row.course?.course_code)}`}
+            />
+          </label>
+        ) : null}
+        {action ? (
+          <button
+            type="button"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[12px] font-bold disabled:opacity-40 ${
+              action === 'view'
+                ? 'border border-primary/20 text-primary-dark hover:bg-primary/5'
+                : 'bg-primary text-white hover:enabled:bg-primary-dark'
+            }`}
+            disabled={view.busy || view.sendBlocked}
+            onClick={() => runRowAction(row, action)}
+          >
+            {view.busy && action !== 'view' ? <FaSpinner className="animate-spin text-[10px]" aria-hidden="true" /> : null}
+            {ROW_ACTION_LABELS[action]}
+          </button>
+        ) : null}
+        {offering ? (
+          <button
+            type="button"
+            className="px-2 py-1.5 text-[12px] font-bold text-text-gray hover:text-primary-dark"
+            aria-expanded={view.expanded}
+            onClick={() => setExpandedRowId(view.expanded ? null : row.program_course_id)}
+          >
+            {view.expanded ? 'إخفاء التفاصيل' : 'التفاصيل'}
+          </button>
+        ) : null}
+        {canManageLocal && canRemoveFromPreparation(row, semesterCode) ? (
+          <button
+            type="button"
+            className="px-2 py-1.5 text-[12px] font-bold text-text-gray hover:text-red-700 disabled:opacity-40"
+            disabled={view.busy}
+            onClick={() => (offering
+              ? setRemovalRow(row)
+              : setDraftIds(current => current.filter(item => Number(item) !== Number(row.program_course_id))))}
+          >
+            إزالة من التجهيز
+          </button>
+        ) : null}
+      </div>
+    )
+  }
+
+  const primaryAction = preview.creating > 0
+    ? { kind: 'save', label: `حفظ المواد غير المحفوظة (${preview.creating})` }
+    : { kind: 'send', label: `إرسال للاعتماد العلمي (${sendableCount})` }
+  const primaryHint = preview.creating > 0
+    ? 'احفظ المواد أولًا؛ بعد الحفظ تستطيع تكليف المدرسين وإرسالها.'
+    : sendableCount > 0
+      ? 'قبل الإرسال تظهر لك قائمة بما سيُرسل وما لن يُرسل.'
+      : counts.teachers > 0
+        ? 'لا يوجد ما يُرسل الآن: كلّف مدرسين للمواد التي ينقصها مدرس.'
+        : 'لا يوجد ما يُرسل الآن.'
+
   return (
     <div dir="rtl">
       <div className="mb-5">
-        <h2 className="text-[20px] font-black text-text-dark mb-[3px]">حوكمة طروحات الفصل</h2>
+        <h2 className="text-[20px] font-black text-text-dark mb-[3px]">طرح مواد الفصل</h2>
         <p className="text-[12.5px] text-text-light">
-          جهّز مواد الفصل، ثم أرسل المسودات دفعة واحدة إلى النائب العلمي. المادة الإجبارية بلا مدرس تُرسل كاستثناء تلقائي.
+          اختر المواد، وكلّف مدرسيها، ثم أرسلها إلى النائب العلمي. في كل صف تجد حالة المادة والخطوة التالية المطلوبة منك.
         </p>
         <details className="mt-3 rounded-[12px] border border-primary/12 bg-primary/[0.03] px-3.5 py-2.5">
           <summary className="cursor-pointer text-[13px] font-bold text-text-dark">
@@ -1261,14 +1500,6 @@ export default function DeanRegistrationOfferings() {
               </li>
             ))}
           </ol>
-          <p className="mt-3 text-[12px] font-bold text-text-dark">معنى حالة المادة في الجدول</p>
-          <ul className="mt-1.5 space-y-1 text-[12px] text-text-light">
-            {DEAN_OFFERING_STATUS_HELP.map(([label, meaning]) => (
-              <li key={label}>
-                <span className="font-bold text-text-dark">{label}</span> — {meaning}
-              </li>
-            ))}
-          </ul>
         </details>
       </div>
 
@@ -1285,7 +1516,11 @@ export default function DeanRegistrationOfferings() {
             <select
               className="px-3 py-2.5 border border-primary/20 rounded-[10px] text-[13.5px] outline-none focus:border-primary"
               value={yearId}
-              onChange={event => setYearId(event.target.value)}
+              onChange={event => {
+                semesterTouchedRef.current = false
+                setYearId(event.target.value)
+                setSemesterId('')
+              }}
             >
               <option value="">اختر السنة</option>
               {(options.academic_years ?? []).map(year => (
@@ -1294,11 +1529,14 @@ export default function DeanRegistrationOfferings() {
             </select>
           </label>
           <label className="flex flex-col gap-1.5 min-w-0">
-            <span className="text-[12px] font-bold text-text-dark">الفصل الفعلي</span>
+            <span className="text-[12px] font-bold text-text-dark">الفصل</span>
             <select
               className="px-3 py-2.5 border border-primary/20 rounded-[10px] text-[13.5px] outline-none focus:border-primary disabled:opacity-50"
               value={semesterId}
-              onChange={event => setSemesterId(event.target.value)}
+              onChange={event => {
+                semesterTouchedRef.current = true
+                setSemesterId(event.target.value)
+              }}
               disabled={!yearId}
             >
               <option value="">اختر الفصل</option>
@@ -1313,8 +1551,11 @@ export default function DeanRegistrationOfferings() {
               className="px-3 py-2.5 border border-primary/20 rounded-[10px] text-[13.5px] outline-none focus:border-primary"
               value={departmentId}
               onChange={event => {
-                setDepartmentId(event.target.value)
-                setProgramId('')
+                const next = event.target.value
+                const matching = (options.academic_programs ?? [])
+                  .filter(program => !next || String(program.department_id) === String(next))
+                setDepartmentId(next)
+                setProgramId(matching.length === 1 ? String(matching[0].academic_program_id) : '')
               }}
             >
               <option value="">كل الأقسام</option>
@@ -1340,8 +1581,8 @@ export default function DeanRegistrationOfferings() {
         </div>
       </div>
 
-      {!loading && programId && planOptions.length > 0 && <label className="mb-5 flex flex-col gap-1.5 rounded-[14px] border border-primary/12 bg-white p-4">
-        <span className="text-[12px] font-bold text-text-dark">الخطة المصدر لتجهيز المواد</span>
+      {!loading && programId && planOptions.length > 1 && <label className="mb-5 flex flex-col gap-1.5 rounded-[14px] border border-primary/12 bg-white p-4">
+        <span className="text-[12px] font-bold text-text-dark">الخطة الدراسية التي تُختار منها المواد</span>
         <select className="rounded-[10px] border border-primary/20 px-3 py-2.5 text-[13.5px]" value={resolvedPlanId ?? ''} disabled={Object.values(busyIds).some(Boolean)} onChange={e => {
           const next = e.target.value
           if (next === String(resolvedPlanId) || savingRef.current) return
@@ -1349,9 +1590,31 @@ export default function DeanRegistrationOfferings() {
         }}>
           {planOptions.map(plan => <option key={plan.academic_plan_version_id} value={plan.academic_plan_version_id}>{plan.label} — {plan.status === 'transitional' ? 'مرجع انتقالي — ليس اعتمادًا تاريخيًا' : 'خطة معتمدة'}</option>)}
         </select>
-        <p className="text-[12px] text-text-light">هذا مصدر التجهيز فقط؛ أهلية كل طالب تعتمد إسناد خطته الفعلي. هوية الطرح وسنة وفصل تشغيله لا تتغير.</p>
+        <p className="text-[12px] text-text-light">يحدد المواد المعروضة للاختيار فقط؛ أهلية كل طالب تعتمد خطته الفعلية.</p>
       </label>}
       {pendingPlan !== null && <DeanConfirmDialog title="تغيير الخطة المصدر" warning="ستبقى الطروحات المحفوظة كما هي؛ سيُفرغ التجهيز المحلي غير المحفوظ قبل تحميل مواد الخطة المختارة." confirmLabel="تغيير الخطة" confirmTone="primary" busy={false} onCancel={() => setPendingPlan(null)} onConfirm={() => { if (savingRef.current) return; setPlanChoice({ programId, id: pendingPlan }); setPendingPlan(null); setLevels([]) }} />}
+
+      {semesterId && registrationWindow ? (
+        <div className={`mb-4 rounded-[12px] px-[18px] py-3 text-[13px] font-semibold border ${
+          registrationWindow.state === 'none'
+            ? 'bg-amber-50 text-amber-800 border-amber-200'
+            : registrationWindow.state === 'open'
+              ? 'bg-green-500/8 border-green-500/25 text-green-700'
+              : 'bg-primary/[0.03] border-primary/12 text-text-dark'
+        }`}
+        >
+          {registrationWindow.state === 'none' && (
+            <>
+              لم يُنشر موعد «تسجيل المقررات» لهذا الفصل في التقويم الأكاديمي، فلن يتمكن الطلاب من التسجيل حتى بعد اعتماد المواد.
+              {' '}
+              <button type="button" className="font-bold underline" onClick={() => navigate('/dean/calendar')}>عرض التقويم</button>
+            </>
+          )}
+          {registrationWindow.state === 'upcoming' && `يبدأ تسجيل الطلاب في ${shortDate(registrationWindow.startsAt)} وينتهي في ${shortDate(registrationWindow.endsAt)}. أرسل المواد قبل ذلك ليتسع وقت الاعتماد.`}
+          {registrationWindow.state === 'open' && `تسجيل الطلاب جارٍ حتى ${shortDate(registrationWindow.endsAt)}.`}
+          {registrationWindow.state === 'ended' && `انتهى تسجيل الطلاب لهذا الفصل في ${shortDate(registrationWindow.endsAt)}.`}
+        </div>
+      ) : null}
 
       {notice && (
         <div className={`mb-4 rounded-[12px] px-[18px] py-3 text-[13.5px] font-semibold whitespace-pre-line ${
@@ -1398,7 +1661,7 @@ export default function DeanRegistrationOfferings() {
 
       {!yearId || !semesterId || !programId ? (
         <p className="text-[13.5px] text-text-light bg-white border border-primary/12 rounded-[14px] px-4 py-8 text-center">
-          اختر السنة الأكاديمية والفصل الفعلي والقسم والبرنامج لبدء تجهيز مواد الفصل.
+          اختر السنة الأكاديمية والفصل والبرنامج لعرض مواد الفصل.
         </p>
       ) : loading ? (
         <div className="flex flex-col items-center justify-center gap-3 py-16 text-primary-light">
@@ -1407,145 +1670,161 @@ export default function DeanRegistrationOfferings() {
         </div>
       ) : (
         <>
-          <section className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-6">
-            {[
-              ['تحتاج تجهيزاً', summary.needs_preparation_count ?? 0],
-              ['جاهزة للإرسال', summary.ready_to_submit_count ?? 0],
-              ['تكليف غير مكتمل', summary.incomplete_coverage_count ?? 0],
-              ['بانتظار المراجعة', summary.submitted_count ?? 0],
-              ['معادة للتعديل', summary.returned_count ?? 0],
-              ['اعتمادات مكتملة', summary.approved_count ?? 0],
-            ].map(([label, value]) => (
-              <div key={label} className="rounded-[14px] border border-primary/12 bg-white px-4 py-3 text-center shadow-[0_1px_8px_rgba(26,46,16,0.04)]">
-                <p className="text-[21px] font-black text-primary-dark">{value}</p>
-                <p className="text-[11.5px] font-semibold text-text-light">{label}</p>
-              </div>
-            ))}
-          </section>
-          <section className="bg-white border border-primary/12 rounded-[16px] p-4 mb-5 shadow-[0_2px_10px_rgba(26,46,16,0.05)]">
-            <h3 className="text-[14px] font-extrabold text-text-dark mb-1">تجهيز مواد الفصل</h3>
-            <p className="text-[12.5px] text-text-light mb-4">
-              أضف مواد الخطة الإرشادية أو أضف مواد أخرى يدويًا.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="px-3 py-2 border border-primary/25 text-primary-dark rounded-[10px] text-[12.5px] font-bold hover:bg-primary/5 disabled:opacity-40"
-                disabled={!canManageLocal || Boolean(busyIds.bulk)}
-                onClick={() => setAddLevel({ academic_level_id: null, level_name: 'كل المستويات' })}
-              >
-                <FaPlus className="inline-block ms-1 text-[10px]" aria-hidden="true" />
-                إضافة مادة إلى هذا الفصل
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 bg-primary text-white rounded-[10px] text-[12.5px] font-bold hover:enabled:bg-primary-dark disabled:opacity-40"
-                disabled={!canManageLocal || Boolean(busyIds.bulk)}
-                onClick={applyAdvisoryPlanClick}
-              >
-                إضافة الخطة الإرشادية
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 border border-primary/20 rounded-[10px] text-[12.5px] font-bold text-text-gray hover:bg-primary/5 disabled:opacity-40"
-                disabled={draftIds.length === 0 || Boolean(busyIds.bulk)}
-                onClick={() => setConfirm({ type: 'clear-draft', key: 'clear-draft' })}
-              >
-                تفريغ التجهيز
-              </button>
-            </div>
-          </section>
+          <ol className="mb-5 flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-5 sm:overflow-visible sm:pb-0" aria-label="مراحل طرح الفصل">
+            {progress.steps.map((step, index) => {
+              const current = progress.current === step.key
+              return (
+                <li key={step.key} className="min-w-[150px] flex-1 sm:min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setFilterGroup(step.filter)}
+                    aria-current={current ? 'step' : undefined}
+                    className={`w-full h-full rounded-[14px] border px-3 py-2.5 text-right transition-colors ${
+                      current
+                        ? 'border-primary bg-primary/[0.06] shadow-[0_2px_10px_rgba(26,46,16,0.08)]'
+                        : step.done
+                          ? 'border-green-500/25 bg-white'
+                          : 'border-primary/12 bg-white'
+                    } hover:bg-primary/[0.04]`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11.5px] font-black ${
+                        step.done ? 'bg-green-600 text-white' : current ? 'bg-primary text-white' : 'bg-primary/10 text-primary-dark'
+                      }`}
+                      >
+                        {step.done ? <FaCheck className="text-[10px]" aria-hidden="true" /> : index + 1}
+                      </span>
+                      <span className="text-[12.5px] font-extrabold text-text-dark">{step.title}</span>
+                    </span>
+                    <span className="mt-1 block text-[11.5px] font-semibold text-text-light">{step.value}</span>
+                    {current ? <span className="mt-0.5 block text-[11px] font-bold text-primary-dark">أنت هنا</span> : null}
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
 
           <section className="bg-white border border-primary/12 rounded-[16px] p-4 mb-5 shadow-[0_2px_10px_rgba(26,46,16,0.05)]">
-            <h3 className="text-[15px] font-black text-text-dark">المواد المحددة للفصل الأكاديمي</h3>
-            <p className="text-[12.5px] text-text-light mt-1 mb-4">
-              هذه هي المواد المحفوظة أو المحددة للتجهيز في السنة والفصل الأكاديميين المختارين. المستوى والفصل الإرشاديان للمعلومة فقط.
-            </p>
-            {actualTermRows.length === 0 ? (
-              <p className="text-[13px] text-text-light py-5 text-center">لم تُحدد أي مادة للتجهيز في هذا الفصل بعد.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right text-[13px]">
-                  <thead>
-                    <tr className="text-[11.5px] text-text-light border-b border-primary/10">
-                      <th className="py-2 font-bold">المادة</th>
-                      <th className="py-2 font-bold">النوع</th>
-                      <th className="py-2 font-bold">الحالة</th>
-                      <th className="py-2 font-bold">المدرسون</th>
-                      <th className="py-2 font-bold">الحوكمة</th>
-                      <th className="py-2 font-bold">إجراء</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {actualTermRows.map(row => {
-                      const offering = row.offering
-                      const coverage = offering?.instructor_coverage
-                      const complete = instructorCoverageComplete(coverage)
-                      const readyToSend = instructorCoverageReadyToSend(offering)
-                      const mandatory = isRegularMandatoryCourse(row, semesterCode)
-                      const failuresCount = failuresForCurrentProgram[String(row.course?.course_id)]?.students_count ?? 0
-                      const statusLabel = !offering
-                        ? 'غير محفوظ'
-                        : offering.status === 'open'
-                          ? 'مفتوح'
-                          : complete
-                            ? 'محفوظ — مغلق'
-                            : readyToSend
-                              ? 'التكليف بانتظار النائب العلمي'
-                              : 'بانتظار اكتمال التكليف'
-                      return (
-                        <tr key={row.program_course_id} className="border-b border-primary/8 align-top">
-                          <td className="py-2.5 pe-3">
-                            <span className="font-mono font-black text-primary-dark">{displayValue(row.course?.course_code)}</span>
-                            <span className="block font-bold text-text-dark">{displayValue(row.course?.course_name)}</span>
-                            {failuresCount > 0 ? (
-                              <button
-                                type="button"
-                                className="block mt-1 text-[12px] font-bold text-amber-800 hover:underline"
-                                onClick={() => setFailuresDialogRow(row)}
-                              >
-                                راسبون سابقاً: {failuresCount} — عرض
-                              </button>
-                            ) : null}
-                          </td>
-                          <td className="py-2.5">{row.course_type === 'mandatory' ? 'إجباري' : 'اختياري'}</td>
-                          <td className="py-2.5">{statusLabel}</td>
-                          <td className="py-2.5">{offering ? instructorCoverageSummary(coverage) : '—'}</td>
-                          <td className="py-2.5">
-                            {offering ? governanceStatusLabel(offering.semester_offering_governance?.status, offering.semester_offering_governance?.materialized_at, offering.status) : '—'}
-                            {mandatory && offering && offering.status === 'closed' && !readyToSend ? (
-                              <span className="block text-[11.5px] font-bold text-amber-800">استثناء تلقائي عند الإرسال</span>
-                            ) : null}
-                            {offering ? (
-                              <button type="button" className="block mt-1 text-[12px] font-bold text-primary-dark" onClick={() => navigate(`/dean/courses/${offering.course_offering_id}`)}>
-                                إدارة الطرح
-                              </button>
-                            ) : null}
-                          </td>
-                          <td className="py-2.5">
-                            {canManageLocal && canRemoveFromPreparation(row, semesterCode) ? (
-                              <button
-                                type="button"
-                                className="px-3 py-1.5 border border-primary/20 rounded-[10px] text-[12px] font-bold text-text-gray hover:bg-primary/5 disabled:opacity-40"
-                                disabled={Boolean(busyIds.bulk) || Boolean(offering && busyIds[`off-${offering.course_offering_id}`])}
-                                onClick={() => (offering
-                                  ? setRemovalRow(row)
-                                  : setDraftIds(current => current.filter(item => Number(item) !== Number(row.program_course_id))))}
-                              >
-                                إزالة من التجهيز
-                              </button>
-                            ) : mandatory && offering?.status !== 'open' ? (
-                              <span className="text-[11.5px] text-text-light">إجبارية للفصل</span>
-                            ) : (
-                              <span className="text-[11.5px] text-text-light">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <h3 className="text-[15px] font-black text-text-dark">مواد الفصل</h3>
+                <p className="text-[12.5px] text-text-light mt-1">
+                  {semesterName ? `${semesterName} ${yearName ?? ''}` : ''}{selectedProgram?.program_name ? ` — ${selectedProgram.program_name}` : ''}
+                </p>
               </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="px-3 py-2 border border-primary/25 text-primary-dark rounded-[10px] text-[12.5px] font-bold hover:bg-primary/5 disabled:opacity-40"
+                  disabled={!canManageLocal || Boolean(busyIds.bulk)}
+                  onClick={() => setAddLevel({ academic_level_id: null, level_name: 'كل المستويات' })}
+                >
+                  <FaPlus className="inline-block ms-1 text-[10px]" aria-hidden="true" />
+                  إضافة مادة
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 border border-primary/25 text-primary-dark rounded-[10px] text-[12.5px] font-bold hover:bg-primary/5 disabled:opacity-40"
+                  disabled={!canManageLocal || Boolean(busyIds.bulk)}
+                  onClick={applyAdvisoryPlanClick}
+                >
+                  إضافة الخطة الإرشادية
+                </button>
+                {draftIds.length > 0 ? (
+                  <button
+                    type="button"
+                    className="px-3 py-2 border border-primary/20 rounded-[10px] text-[12.5px] font-bold text-text-gray hover:bg-primary/5 disabled:opacity-40"
+                    disabled={Boolean(busyIds.bulk)}
+                    onClick={() => setConfirm({ type: 'clear-draft', key: 'clear-draft' })}
+                  >
+                    تفريغ غير المحفوظ
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {actualTermRows.length > 0 ? (
+              <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="تصفية المواد حسب الحالة">
+                {ROW_GROUPS.filter(group => group.key === 'all' || counts[group.key] > 0).map(group => (
+                  <button
+                    key={group.key}
+                    type="button"
+                    aria-pressed={filterGroup === group.key}
+                    onClick={() => setFilterGroup(group.key)}
+                    className={`rounded-full border px-3 py-1 text-[12px] font-bold ${
+                      filterGroup === group.key
+                        ? 'border-primary bg-primary text-white'
+                        : 'border-primary/20 bg-white text-text-dark hover:bg-primary/5'
+                    }`}
+                  >
+                    {group.label} ({counts[group.key]})
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {actualTermRows.length === 0 ? (
+              <div className="py-8 text-center">
+                <p className="text-[13.5px] font-bold text-text-dark">لم تُختر أي مادة لهذا الفصل بعد.</p>
+                <p className="mt-1 text-[12.5px] text-text-light">ابدأ بـ«إضافة الخطة الإرشادية» لإضافة مواد هذا الفصل دفعة واحدة، أو «إضافة مادة».</p>
+              </div>
+            ) : visibleRows.length === 0 ? (
+              <p className="py-6 text-center text-[13px] text-text-light">لا توجد مواد بهذه الحالة.</p>
+            ) : (
+              <>
+                <div className="mt-3 hidden overflow-x-auto md:block">
+                  <table className="w-full text-right text-[13px]">
+                    <thead>
+                      <tr className="text-[11.5px] text-text-light border-b border-primary/10">
+                        <th className="py-2 font-bold">المادة</th>
+                        <th className="py-2 font-bold">النوع</th>
+                        <th className="py-2 font-bold">الحالة</th>
+                        <th className="py-2 font-bold">المدرسون</th>
+                        <th className="py-2 font-bold">الخطوة التالية</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleRows.map(row => {
+                        const view = rowView(row)
+                        return (
+                          <Fragment key={row.program_course_id}>
+                            <tr className="border-b border-primary/8 align-top">
+                              <td className="py-2.5 pe-3">{renderCourseName(row, view)}</td>
+                              <td className="py-2.5 pe-2">{row.course_type === 'mandatory' ? 'إجباري' : 'اختياري'}</td>
+                              <td className="py-2.5 pe-2 max-w-[260px]">{renderRowStatus(view)}</td>
+                              <td className="py-2.5 pe-2 text-[12px] text-text-dark">{renderTeachers(view)}</td>
+                              <td className="py-2.5">{renderRowActions(row, view)}</td>
+                            </tr>
+                            {view.expanded ? (
+                              <tr className="border-b border-primary/8 bg-primary/[0.02]">
+                                <td colSpan={5} className="p-3">{courseCard(row)}</td>
+                              </tr>
+                            ) : null}
+                          </Fragment>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <ul className="mt-3 space-y-3 md:hidden">
+                  {visibleRows.map(row => {
+                    const view = rowView(row)
+                    return (
+                      <li key={row.program_course_id} className="rounded-[14px] border border-primary/12 px-3.5 py-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">{renderCourseName(row, view)}</div>
+                          <span className="shrink-0 text-[11.5px] font-bold text-text-light">{row.course_type === 'mandatory' ? 'إجباري' : 'اختياري'}</span>
+                        </div>
+                        <div className="mt-2">{renderRowStatus(view)}</div>
+                        <div className="mt-2 text-[12px] text-text-dark">{renderTeachers(view)}</div>
+                        <div className="mt-3">{renderRowActions(row, view)}</div>
+                        {view.expanded ? <div className="mt-3">{courseCard(row)}</div> : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </>
             )}
 
             {removedTermRows.length > 0 ? (
@@ -1579,91 +1858,123 @@ export default function DeanRegistrationOfferings() {
                 </ul>
               </details>
             ) : null}
-          </section>
 
-          <section className="bg-white border border-primary/12 rounded-[16px] p-4 mb-5 shadow-[0_2px_10px_rgba(26,46,16,0.05)]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-[13px] text-text-dark space-y-1">
-                <p><b>{preview.total}</b> مادة في التجهيز</p>
-                <p><b>{preview.existing}</b> محفوظة مسبقًا</p>
-                <p><b>{preview.creating}</b> سيتم إنشاؤها</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
+            {actualTermRows.length > 0 ? (
+              <div className="mt-4 flex flex-col gap-2 border-t border-primary/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[12.5px] text-text-light">{primaryHint}</p>
                 <button
                   type="button"
-                  className="px-4 py-2 bg-primary text-white rounded-[10px] text-[13px] font-bold hover:enabled:bg-primary-dark disabled:opacity-40"
-                  disabled={!canManageLocal || preview.total < 1 || Boolean(busyIds.bulk) || catalogRefreshRequired}
-                  onClick={savePreparation}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-primary text-white rounded-[10px] text-[13px] font-bold hover:enabled:bg-primary-dark disabled:opacity-40"
+                  disabled={!canManageLocal || Boolean(busyIds.bulk) || catalogRefreshRequired || (primaryAction.kind === 'send' && sendableCount === 0)}
+                  onClick={() => (primaryAction.kind === 'save' ? savePreparation() : setSendPlan(nextSendPlan))}
                 >
-                  {busyIds.bulk ? 'جاري الحفظ' : 'حفظ التجهيز'}
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-2 px-4 py-2 border border-primary text-primary-dark rounded-[10px] text-[13px] font-bold hover:bg-primary/5 disabled:opacity-40"
-                  disabled={!canManageLocal || Boolean(busyIds.bulk) || catalogRefreshRequired}
-                  onClick={() => { void sendAllToVicePresident() }}
-                >
-                  <FaPaperPlane className="text-[12px]" aria-hidden="true" />
-                  إرسال للاعتماد العلمي
+                  {busyIds.bulk ? <FaSpinner className="animate-spin text-[12px]" aria-hidden="true" /> : primaryAction.kind === 'send' ? <FaPaperPlane className="text-[12px]" aria-hidden="true" /> : null}
+                  {busyIds.bulk ? 'جاري التنفيذ' : primaryAction.label}
                 </button>
               </div>
-            </div>
+            ) : null}
           </section>
 
-          <section className="mb-4">
-            <h3 className="text-[15px] font-black text-text-dark">الخطة الدراسية الإرشادية</h3>
-            <p className="text-[12.5px] text-text-light mt-1">
-              المستويات والفصول هنا تنظيم للخطة الدراسية فقط، ولا تحدد إمكانية طرح المادة في الفصل الأكاديمي المختار.
+          <details className="mb-5 rounded-[16px] border border-primary/12 bg-white px-4 py-3 shadow-[0_2px_10px_rgba(26,46,16,0.05)]">
+            <summary className="cursor-pointer text-[14px] font-extrabold text-text-dark">
+              الخطة الدراسية الإرشادية حسب المستوى
+            </summary>
+            <p className="mt-1 text-[12.5px] text-text-light">
+              للاطلاع وإضافة المواد. المستويات والفصول هنا تنظيم للخطة فقط، ولا تحدد إمكانية طرح المادة في الفصل المختار.
             </p>
-          </section>
-
-          {levels.length === 0 ? (
-            <p className="text-[13.5px] text-text-light bg-white border border-primary/12 rounded-[14px] px-4 py-8 text-center">
-              لا توجد مواد في خطة هذا البرنامج.
-            </p>
-          ) : (
-            <div className="space-y-4">
-              {levels.map(level => (
-                <section
-                  key={level.academic_level_id ?? level.level_name}
-                  className="bg-white border border-primary/12 rounded-[16px] overflow-hidden shadow-[0_2px_10px_rgba(26,46,16,0.05)]"
-                >
-                  <div className="flex items-center justify-between px-4 py-3 bg-primary/[0.05] border-b border-primary/10">
-                    <h3 className="text-[14px] font-extrabold text-text-dark">{level.level_name}</h3>
-                    <span className="text-[11px] font-bold text-text-light bg-white px-2 py-0.5 rounded-full">
-                      {(level.courses ?? []).length} مادة في الخطة
-                    </span>
-                  </div>
-                  <div className="p-4 space-y-3">
-                    {(level.courses ?? []).length === 0 ? (
-                      <p className="text-[13px] text-text-light">لا توجد مواد في هذا المستوى الإرشادي.</p>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                        {(level.courses ?? []).map(row => (
-                          <AdvisoryCourseCard
-                            key={row.program_course_id}
-                            row={row}
-                            selectedSemesterId={semesterId}
-                            selected={Boolean(row.offering) || draftIds.some(id => Number(id) === Number(row.program_course_id))}
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 border border-primary/20 rounded-[10px] text-[12.5px] font-bold text-primary-dark hover:bg-primary/5"
-                      onClick={() => setAddLevel(level)}
-                    >
-                      <FaPlus className="text-[10px]" aria-hidden="true" />
-                      + إضافة مادة
-                    </button>
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
+            {levels.length === 0 ? (
+              <p className="mt-3 text-[13.5px] text-text-light text-center py-6">
+                لا توجد مواد في خطة هذا البرنامج.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-4">
+                {levels.map(level => (
+                  <section
+                    key={level.academic_level_id ?? level.level_name}
+                    className="border border-primary/12 rounded-[16px] overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between px-4 py-3 bg-primary/[0.05] border-b border-primary/10">
+                      <h3 className="text-[14px] font-extrabold text-text-dark">{level.level_name}</h3>
+                      <span className="text-[11px] font-bold text-text-light bg-white px-2 py-0.5 rounded-full">
+                        {(level.courses ?? []).length} مادة في الخطة
+                      </span>
+                    </div>
+                    <div className="p-4 space-y-3">
+                      {(level.courses ?? []).length === 0 ? (
+                        <p className="text-[13px] text-text-light">لا توجد مواد في هذا المستوى الإرشادي.</p>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                          {(level.courses ?? []).map(row => (
+                            <AdvisoryCourseCard
+                              key={row.program_course_id}
+                              row={row}
+                              selectedSemesterId={semesterId}
+                              selected={Boolean(row.offering) || draftIds.some(id => Number(id) === Number(row.program_course_id))}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 border border-primary/20 rounded-[10px] text-[12.5px] font-bold text-primary-dark hover:bg-primary/5"
+                        onClick={() => setAddLevel(level)}
+                      >
+                        <FaPlus className="text-[10px]" aria-hidden="true" />
+                        إضافة مادة من هذا المستوى
+                      </button>
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </details>
         </>
       )}
+
+      {sendPlan ? (
+        <DeanConfirmDialog
+          title="تأكيد الإرسال للاعتماد"
+          warning="راجع ما سيحدث لكل مادة. لا تُفتح أي مادة للتسجيل قبل اعتمادها."
+          confirmLabel={`إرسال (${sendPlan.submit.length + sendPlan.exception.length})`}
+          confirmTone="primary"
+          busy={Boolean(busyIds.bulk)}
+          disabled={sendPlan.submit.length + sendPlan.exception.length === 0}
+          onCancel={() => { if (!busyIds.bulk) setSendPlan(null) }}
+          onConfirm={() => { void sendAllToVicePresident(sendPlan) }}
+        >
+          <div className="space-y-3 text-[13px] text-text-dark">
+            {[
+              ['تُرسل إلى النائب العلمي', sendPlan.submit.map(item => ({ row: item }))],
+              ['تُرسل كطلب فتح استثنائي للنائبين العلمي والإداري (إجبارية بلا مدرس)', sendPlan.exception.map(item => ({ row: item }))],
+              ['لن تُرسل الآن', sendPlan.skipped],
+            ].filter(([, items]) => items.length > 0).map(([title, items]) => (
+              <div key={title}>
+                <p className="font-bold">{title} ({items.length})</p>
+                <ul className="mt-1 space-y-0.5 text-[12.5px]">
+                  {items.map(({ row, reason }) => (
+                    <li key={row.program_course_id}>
+                      <span className="font-mono font-black text-primary-dark">{displayValue(row.course?.course_code)}</span>
+                      {' — '}{displayValue(row.course?.course_name)}
+                      {reason ? <span className="text-text-light"> · {reason}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </DeanConfirmDialog>
+      ) : null}
+
+      {assignOfferingId ? (
+        <TeacherAssignmentManagerModal
+          mode="manage"
+          profileTeacher={null}
+          offeringId={assignOfferingId}
+          onClose={() => setAssignOfferingId(null)}
+          onSaved={() => { void afterAssignmentSaved() }}
+          onUnauthorized={goToLogin}
+        />
+      ) : null}
 
       {addLevel && (
         <AddCourseDialog

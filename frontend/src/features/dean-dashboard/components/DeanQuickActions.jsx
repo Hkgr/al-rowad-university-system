@@ -10,7 +10,7 @@ export default function DeanQuickActions({ canManageTeachers }) {
     { to: '/dean/teachers', label: 'عرض المدرسين', Icon: FaChalkboardTeacher },
     { to: '/dean/courses', label: 'عرض المواد', Icon: FaBook },
     hasPermission(PERMISSIONS.semesterOfferingGovernanceView)
-      ? { to: '/dean/registration-offerings', label: 'حوكمة طروحات الفصل', Icon: FaLockOpen }
+      ? { to: '/dean/registration-offerings', label: 'طرح مواد الفصل', Icon: FaLockOpen }
       : null,
   ].filter(Boolean)
 
