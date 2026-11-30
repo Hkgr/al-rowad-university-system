@@ -1,4 +1,4 @@
-import { academicRankLabel, displayValue, offeringStatusLabel } from './teacherDisplay'
+import { academicRankLabel, displayValue, offeringStatusLabel } from './teacherDisplay.js'
 
 export const TEACHER_ASSIGNMENT_FILTER_OPTIONS = [
   { value: 'fully_assigned', label: 'تكليف مكتمل' },

@@ -23,7 +23,7 @@ const deanNav = [
     label: 'المواد والطروحات',
     items: [
       { to: '/dean/courses', Icon: FaBook, ar: 'المواد', en: 'Courses' },
-      { to: '/dean/registration-offerings', Icon: FaLockOpen, ar: 'حوكمة طروحات الفصل', en: 'Semester offering governance', assignedPermissions: ['course_offerings.semester_governance.view'] },
+      { to: '/dean/registration-offerings', Icon: FaLockOpen, ar: 'طرح مواد الفصل', en: 'Semester offerings', assignedPermissions: ['course_offerings.semester_governance.view'] },
     ],
   },
   {
