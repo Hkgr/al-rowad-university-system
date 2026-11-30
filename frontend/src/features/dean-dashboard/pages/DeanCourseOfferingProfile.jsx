@@ -236,7 +236,7 @@ export default function DeanCourseOfferingProfile() {
     try {
       const payload = await loadOffering()
       setOffering(payload)
-      setNotice('تم إرسال طلب التكليف للمراجعة. لا يصبح نافذًا قبل موافقة النائبين.')
+      setNotice('تم إرسال طلب التكليف للمراجعة. لا يصبح نافذًا قبل موافقة النائب العلمي.')
       setManagerOpen(false)
     } catch (requestError) {
       if (requestError.status === 401) {

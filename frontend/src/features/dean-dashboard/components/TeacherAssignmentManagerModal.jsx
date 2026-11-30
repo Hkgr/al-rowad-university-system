@@ -719,11 +719,11 @@ export default function TeacherAssignmentManagerModal({
                 </p>
               ))}
               <p className="text-[12.5px] text-text-dark bg-primary/[0.04] border border-primary/15 rounded-[10px] px-3 py-2">
-                لا يصبح المدرس المقترح نافذًا إلا بعد موافقة النائب العلمي والنائب الإداري معًا.
+                لا يصبح المدرس المقترح نافذًا إلا بعد موافقة النائب العلمي. يمكنك إرسال الطرح للاعتماد والتكليف ما زال بانتظاره، ويعتمد النائب العلمي التكليف أولًا ثم الطرح.
               </p>
               {unchangedResubmit && (
                 <p className="text-[12.5px] text-text-dark bg-slate-50 border border-slate-200 rounded-[10px] px-3 py-2">
-                  إعادة الإرسال بنفس المدرس تحفظ موافقة النائب الذي سبق أن وافق، وتُعيد فقط المراجعة المعادة إلى الانتظار.
+                  إعادة الإرسال بنفس المدرس تُعيد الطلب إلى مراجعة النائب العلمي.
                 </p>
               )}
               {materialCycle && (

@@ -46,9 +46,11 @@ function SlotCard({ title, slot }) {
               <p className="text-[12px] text-text-dark">
                 موافقة النائب العلمي: <span className="font-bold">{reviewStatusLabel(workflow.scientific_review?.status)}</span>
               </p>
-              <p className="text-[12px] text-text-dark">
-                موافقة النائب الإداري: <span className="font-bold">{reviewStatusLabel(workflow.administrative_review?.status)}</span>
-              </p>
+              {workflow.administrative_review && (
+                <p className="text-[12px] text-text-dark">
+                  موافقة النائب الإداري (طلب سابق): <span className="font-bold">{reviewStatusLabel(workflow.administrative_review.status)}</span>
+                </p>
+              )}
               <p className="text-[12px] text-text-dark">
                 الحالة: <span className="font-bold">{workflowStatusLabel(workflow.status)}</span>
               </p>
@@ -76,7 +78,7 @@ export default function DeanCourseTeachersPanel({ offering, canManage, onManage 
         <div>
           <h3 className="text-[15px] font-extrabold text-text-dark">الكادر التدريسي</h3>
           <p className="text-[12px] text-text-light mt-0.5">
-            التكليف يصبح نافذًا بعد موافقة النائب العلمي والنائب الإداري معًا
+            التكليف يصبح نافذًا بعد موافقة النائب العلمي
           </p>
           {coverage && (
             <p className={`text-[12.5px] font-bold mt-1.5 ${complete ? 'text-green-700' : 'text-amber-800'}`}>
