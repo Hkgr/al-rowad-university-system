@@ -50,6 +50,50 @@ import {
   uniqueProgramCourseIds,
 } from '../utils/deanOfferingPlanner'
 
+// The one governed path for semester offerings, in the order the server enforces it.
+const DEAN_OFFERING_STEPS = [
+  {
+    title: 'التقويم أولًا',
+    text: 'ينشر النائب العلمي بداية الفصل وموعد «تسجيل المقررات» في التقويم الأكاديمي. لا يستطيع الطلاب التسجيل خارج هذا الموعد حتى لو اعتُمد الطرح.',
+  },
+  {
+    title: 'تجهيز المواد',
+    text: 'اختر السنة والفصل والبرنامج والخطة. في الفصلين الأول والثاني تدخل كل المواد الإجبارية في التجهيز تلقائيًا، وتختار أنت المواد الاختيارية. في الفصل الصيفي تحدد كل مادة بنفسك.',
+  },
+  {
+    title: 'حفظ التجهيز',
+    text: 'اضغط «حفظ التجهيز». تُحفظ المواد مغلقة كمسودة، ولا يراها الطلاب بعد.',
+  },
+  {
+    title: 'تكليف المدرسين',
+    text: 'من «إدارة تكليف المدرسين» اقترح مدرسًا لكل جزء تتطلبه المادة (نظري أو عملي). يصبح التكليف نافذًا بعد موافقة النائب العلمي.',
+  },
+  {
+    title: 'الإرسال للاعتماد العلمي',
+    text: 'اضغط «إرسال للاعتماد العلمي». يمكنك الإرسال بعد اقتراح المدرس دون انتظار اعتماده؛ يعتمد النائب العلمي التكليف أولًا ثم الطرح.',
+  },
+  {
+    title: 'المادة بلا مدرس',
+    text: 'المادة الإجبارية بلا مدرس يُرسل لها تلقائيًا «طلب فتح استثنائي»، ويحتاج موافقة النائب العلمي والنائب الإداري معًا. المادة الاختيارية بلا مدرس لا تُرسل حتى تكلّف لها مدرسًا.',
+  },
+  {
+    title: 'الاعتماد والفتح',
+    text: 'عند الاعتماد تُفتح المادة للتسجيل تلقائيًا. إذا أُعيد الطرح مع سبب فعدّله ثم اضغط «تصحيح وإعادة الإرسال».',
+  },
+  {
+    title: 'بعد فتح التسجيل',
+    text: 'يختار الطالب مواده ضمن حده الأعظمي من الساعات ويرسل طلبه، وتتابع الطلبات من «طلبات تسجيل الطلاب».',
+  },
+]
+
+const DEAN_OFFERING_STATUS_HELP = [
+  ['غير محفوظ', 'المادة في التجهيز ولم تُحفظ بعد.'],
+  ['بانتظار اكتمال التكليف', 'ينقصها مدرس لجزء مطلوب؛ اقترح مدرسًا قبل الإرسال.'],
+  ['التكليف بانتظار النائب العلمي', 'المدرس مقترح ويمكنك إرسال الطرح الآن.'],
+  ['محفوظ — مغلق', 'التكليف مكتمل والطرح جاهز للإرسال أو بانتظار الاعتماد.'],
+  ['مفتوح', 'اعتُمد الطرح وصار متاحًا لتسجيل الطلاب.'],
+]
+
 async function fetchCurrentClosureRequests(levels) {
   const ids = openOfferingIds(levels)
   if (ids.length === 0) return {}
@@ -1206,6 +1250,26 @@ export default function DeanRegistrationOfferings() {
         <p className="text-[12.5px] text-text-light">
           جهّز مواد الفصل، ثم أرسل المسودات دفعة واحدة إلى النائب العلمي. المادة الإجبارية بلا مدرس تُرسل كاستثناء تلقائي.
         </p>
+        <details className="mt-3 rounded-[12px] border border-primary/12 bg-primary/[0.03] px-3.5 py-2.5">
+          <summary className="cursor-pointer text-[13px] font-bold text-text-dark">
+            كيف يتم طرح مواد الفصل؟ الخطوات بالترتيب
+          </summary>
+          <ol className="mt-2.5 list-decimal ps-5 space-y-1.5 text-[12.5px] text-text-dark leading-relaxed">
+            {DEAN_OFFERING_STEPS.map(item => (
+              <li key={item.title}>
+                <span className="font-bold">{item.title}:</span> {item.text}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-[12px] font-bold text-text-dark">معنى حالة المادة في الجدول</p>
+          <ul className="mt-1.5 space-y-1 text-[12px] text-text-light">
+            {DEAN_OFFERING_STATUS_HELP.map(([label, meaning]) => (
+              <li key={label}>
+                <span className="font-bold text-text-dark">{label}</span> — {meaning}
+              </li>
+            ))}
+          </ul>
+        </details>
       </div>
 
       {college?.college_name && (

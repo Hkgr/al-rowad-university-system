@@ -66,7 +66,6 @@ use App\Http\Controllers\Api\LibraryBorrowingController;
 use App\Http\Controllers\Api\LibraryCategoryController;
 use App\Http\Controllers\Api\LoginAuditLogController;
 use App\Http\Controllers\Api\MeetingAttendeeController;
-use App\Http\Controllers\Api\OfferingProposalController;
 use App\Http\Controllers\Api\OrganizationalUnitController;
 use App\Http\Controllers\Api\OrganizationalUnitTypeController;
 use App\Http\Controllers\Api\PasswordResetTokenController;
@@ -265,12 +264,9 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
         Route::post('academic-years/{year}/close', [ScientificVicePresidentAcademicCalendarController::class, 'closeYear']);
     });
 
-    Route::get('offering-proposals/preview', [OfferingProposalController::class, 'preview']);
-    Route::get('offering-proposals', [OfferingProposalController::class, 'index']);
-    Route::post('offering-proposals', [OfferingProposalController::class, 'store']);
-    Route::get('offering-proposals/{id}', [OfferingProposalController::class, 'show']);
-    Route::post('offering-proposals/{id}/approve', [OfferingProposalController::class, 'approve']);
-    Route::post('offering-proposals/{id}/reject', [OfferingProposalController::class, 'reject']);
+    // The legacy one-shot 'offering-proposals' path was retired: it opened offerings
+    // directly and bypassed teaching assignments, exceptional opening and dean
+    // college scope. Semester offerings go through dean/registration-offerings.
 
     /*
     |--------------------------------------------------------------------------

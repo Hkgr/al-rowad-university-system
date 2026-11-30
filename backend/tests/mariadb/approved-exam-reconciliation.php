@@ -230,28 +230,3 @@ $check($catalog->status($scientific,$catalogOperation,$catalogBundle)['publicati
 $check($publication===$catalog->apply($scientific,$catalogBundle,$planPreview['review'],$planPreview['review_hash'],$catalogOperation,'0',true),'Publication replay changed');
 $check(hash_file('sha256',$dir.'/bundle.json')===$bundleHash,'Persisted catalog bundle changed');
 echo "PASS persisted catalog artifact / canonical atomic Sports 141->142 publication / retained old student + origins / independent import wait / replay + publication verification\n";
-
-// The merged proposal service is not called by reconciliation. Its competing real
-// offering mutation must nevertheless take the same installed catalog-first lock.
-if(!Schema::hasTable('offering_proposals'))Schema::create('offering_proposals',function(\Illuminate\Database\Schema\Blueprint $t){
-    $t->increments('offering_proposal_id');foreach(['academic_year_id','semester_id','department_id','submitted_by_user_id','decided_by_user_id'] as $c)$t->integer($c)->nullable();
-    $t->string('status');$t->text('decision_note')->nullable();$t->dateTime('submitted_at')->nullable();$t->dateTime('decided_at')->nullable();$t->timestamps();
-});
-if(!Schema::hasTable('offering_proposal_items'))Schema::create('offering_proposal_items',function(\Illuminate\Database\Schema\Blueprint $t){
-    $t->increments('offering_proposal_item_id');foreach(['offering_proposal_id','course_id','academic_program_id','faculty_member_id','capacity'] as $c)$t->integer($c)->nullable();
-    $t->string('course_type');$t->boolean('instructor_exception')->default(false);$t->text('exception_reason')->nullable();$t->timestamps();
-});
-$year=DB::table('academic_years')->insertGetId(['year_name'=>'2201-2202','start_date'=>'2201-09-01','end_date'=>'2202-08-31','is_current'=>false],'academic_year_id');
-$o=app(\App\Services\CourseOfferingContextService::class)->createManualRecordingOffering($student,$course,$year,1,$actor);
-foreach(\App\Services\HistoricalExams\ExamComponentMapping::aggregateComponents() as $def){unset($def['grade_component_id']);\App\Models\GradeComponent::create(['course_offering_id'=>$o->getKey()]+$def);}
-app(\App\Services\RegistrationService::class)->prepareManualGradeRegistration($student,$o,$actor,['confirmed'=>true,'reason'=>'Synthetic competing proposal fixture, no historical result','course_id'=>$course->getKey(),'academic_year_id'=>$year,'semester_id'=>1]);
-$dir=$environment->config['directory'].'/approved-offering-proposal';mkdir($dir,0700);$f=\Tests\Support\SyntheticApprovedExamSources::write($dir,array_replace($values,['year'=>'2201-2202','coursework'=>'30','exam'=>'50','total'=>'80','condition'=>'T']));
-$app->instance(ExamSources::class,$f['reader']);$b=$f['reader']->prepare($f['inputs']);$p=$service->preview($actor,$b);$check($p['counts']['eligible']===1,'Proposal race context not eligible');
-$proposal=\App\Models\OfferingProposal::create(['academic_year_id'=>$year,'semester_id'=>1,'department_id'=>$o->department_id,'submitted_by_user_id'=>$scientific->getKey(),'status'=>'submitted','submitted_at'=>now()]);
-\App\Models\OfferingProposalItem::create(['offering_proposal_id'=>$proposal->getKey(),'course_id'=>$course->getKey(),'academic_program_id'=>$student->academic_program_id,'course_type'=>'mandatory','instructor_exception'=>true,'exception_reason'=>'Synthetic no-instructor test','capacity'=>40]);
-$gradeHistory=$pdo->query('SELECT * FROM student_course_results ORDER BY student_course_result_id')->fetchAll(PDO::FETCH_ASSOC);
-DB::beginTransaction();$tx->revision(true);app(\App\Services\OfferingProposalService::class)->approve($scientific,(int)$proposal->getKey());
-$worker=$spawn(['bundle'=>$b,'review'=>$p['review'],'hash'=>$p['review_hash'],'id'=>(string)Str::uuid(),'revision'=>$p['review']['revision']]);$wait($worker[2]);DB::commit();$rejected=$close($worker);
-$check(!$rejected['ok']&&$rejected['code']==='historical_exam_stale','Proposal approval did not invalidate the historical review');
-$check($gradeHistory===$pdo->query('SELECT * FROM student_course_results ORDER BY student_course_result_id')->fetchAll(PDO::FETCH_ASSOC),'Proposal approval changed academic results');
-echo "PASS independent merged offering-proposal approval / installed catalog serialization / stale import rejected / no result or teaching assignment invented by reconciliation\n";

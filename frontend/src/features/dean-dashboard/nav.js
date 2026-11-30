@@ -1,5 +1,5 @@
 import {
-  FaBook, FaCalendarAlt, FaChalkboardTeacher, FaChartBar, FaClipboardCheck, FaClipboardList, FaHome, FaLockOpen, FaPaperPlane, FaUsers, FaQuestionCircle,
+  FaBook, FaCalendarAlt, FaChalkboardTeacher, FaChartBar, FaClipboardCheck, FaClipboardList, FaHome, FaLockOpen, FaUsers, FaQuestionCircle,
 } from 'react-icons/fa'
 import { GUIDE_ACCESS, GUIDE_PATHS } from '../user-guide/guideAccess'
 import { reportAccess } from '../portal-reports/reports'
@@ -24,7 +24,6 @@ const deanNav = [
     items: [
       { to: '/dean/courses', Icon: FaBook, ar: 'المواد', en: 'Courses' },
       { to: '/dean/registration-offerings', Icon: FaLockOpen, ar: 'حوكمة طروحات الفصل', en: 'Semester offering governance', assignedPermissions: ['course_offerings.semester_governance.view'] },
-      { to: '/dean/term-offerings', Icon: FaPaperPlane, ar: 'طرح مواد الفصل', en: 'Term offerings' },
     ],
   },
   {
