@@ -19,8 +19,10 @@ class TeachingAssignmentLifecycleContractTest extends TestCase
     {
         $workflow = self::source('app/Services/TeachingAssignmentWorkflowService.php');
 
+        // Two decide paths remain (scientific approve/return); the administrative
+        // review was retired and its endpoints refuse without deciding.
         self::assertSame(
-            4,
+            2,
             substr_count($workflow, 'return $this->finishDecision($this->decide('),
             'VP decide paths must throw stale-removal conflicts only after finishDecision.'
         );

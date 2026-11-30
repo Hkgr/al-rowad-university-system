@@ -7,7 +7,10 @@ use App\Models\Course;
 use App\Models\CourseOffering;
 use App\Models\CourseOfferingInstructor;
 use App\Models\FacultyMember;
+use App\Models\TeachingAssignmentRequest;
+use App\Support\TeachingAssignmentWorkflow;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class CourseOfferingInstructorCoverageService
 {
@@ -190,6 +193,57 @@ class CourseOfferingInstructorCoverageService
     public function isComplete(CourseOffering $offering): bool
     {
         return $this->describe($offering)['complete'] === true;
+    }
+
+    /**
+     * Required roles that have no effective teacher yet but do have a current
+     * teaching-assignment request waiting for the scientific VP. Lets the dean
+     * send the offering together with its pending assignments in one step.
+     *
+     * @param  array<string, mixed>|null  $coverage  a describe() result, to avoid recomputing it
+     * @return list<string>
+     */
+    public function pendingRoles(CourseOffering $offering, ?array $coverage = null): array
+    {
+        $missing = ($coverage ?? $this->describe($offering))['missing_roles'] ?? [];
+        if ($missing === [] || ! Schema::hasTable('teaching_assignment_requests')) {
+            return [];
+        }
+
+        return TeachingAssignmentRequest::query()
+            ->where('course_offering_id', $offering->course_offering_id)
+            ->where('current_slot', 1)
+            ->where('status', TeachingAssignmentWorkflow::STATUS_SUBMITTED)
+            ->whereIn('instructor_role', $missing)
+            ->when(TeachingAssignmentWorkflow::schemaReady(), fn ($query) => $query->where(fn ($action) => $action
+                ->whereNull('action_type')
+                ->orWhere('action_type', TeachingAssignmentWorkflow::ACTION_ASSIGN)))
+            ->pluck('instructor_role')
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * For sending an offering to the scientific VP: every required role needs
+     * an effective teacher or one proposed and awaiting approval. Opening the
+     * offering still requires effective teachers (assertCompleteForNormalOpening).
+     */
+    public function assertCoveredOrPendingForSubmission(CourseOffering $offering): void
+    {
+        $coverage = $this->describe($offering);
+
+        if ($coverage['components_defined'] !== true) {
+            throw OfferingInstructorCoverageException::componentsUndefined($coverage);
+        }
+
+        if ($coverage['complete'] === true) {
+            return;
+        }
+
+        if (array_diff($coverage['missing_roles'], $this->pendingRoles($offering, $coverage)) !== []) {
+            throw OfferingInstructorCoverageException::teacherNotProposed($coverage);
+        }
     }
 
     public function assertCompleteForNormalOpening(CourseOffering $offering): void

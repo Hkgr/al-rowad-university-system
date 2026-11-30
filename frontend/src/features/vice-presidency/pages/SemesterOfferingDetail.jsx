@@ -42,6 +42,11 @@ export default function SemesterOfferingDetail() {
   const offering = row.course_offering
   const canReview = canAccess({ allRoles: [ROLES.vicePresidentScientific], assignedPermissions: [PERMISSIONS.semesterOfferingGovernanceReviewScientific], actualUniversityScope: true }, identity)
   const pending = canReview && row.status === 'submitted' && !row.materialized_at
+  // Teacher assignments sent together with this offering: they are approved
+  // first, and the offering's approval waits until its teachers are effective.
+  const pendingAssignments = offering?.pending_teaching_assignments ?? []
+  const coverageReady = offering?.instructor_coverage?.complete === true
+    || offering?.instructor_coverage?.components_defined === false
 
   return <div className="space-y-5 px-2 py-6" dir="rtl">
     <Link to="/vp/scientific/semester-offerings" className="font-bold text-primary">← العودة إلى القائمة</Link>
@@ -57,9 +62,19 @@ export default function SemesterOfferingDetail() {
         <p><b>الحد الأدنى:</b> {row.minimum_enrollment ?? 'غير مطلوب'}</p>
         <p><b>التغطية:</b> {coverageLabel(offering?.instructor_coverage)}</p>
       </div>
+      {pendingAssignments.length > 0 && <div className="mt-5 rounded-[12px] border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+        <p className="font-bold">تكليف المدرس المرسل مع هذا الطرح بانتظار موافقتك — وافق عليه أولًا ثم اعتمد الطرح:</p>
+        <ul className="mt-2 space-y-1">
+          {pendingAssignments.map(assignment => <li key={assignment.teaching_assignment_request_id}>
+            <Link to={`/vp/scientific/teaching-assignments/${assignment.teaching_assignment_request_id}`} className="font-bold text-primary hover:underline">
+              {assignment.instructor_role === 'practical' ? 'عملي' : 'نظري'} — {assignment.faculty_name || 'مدرس'}
+            </Link>
+          </li>)}
+        </ul>
+      </div>}
       {error && <p className="mt-4 text-red-600">⚠ {error}</p>}
       {pending && <div className="mt-6 flex gap-3">
-        <button disabled={busy} onClick={() => mutate(`/v1/vice-presidency/scientific/semester-offerings/${id}/approve`)} className="rounded-lg bg-primary px-5 py-2 font-bold text-white disabled:opacity-50">اعتماد</button>
+        <button disabled={busy || !coverageReady} title={coverageReady ? undefined : 'وافق على تكليف المدرس أولًا'} onClick={() => mutate(`/v1/vice-presidency/scientific/semester-offerings/${id}/approve`)} className="rounded-lg bg-primary px-5 py-2 font-bold text-white disabled:opacity-50">اعتماد</button>
         <button disabled={busy} onClick={() => setReturnOpen(true)} className="rounded-lg border border-orange-300 px-5 py-2 font-bold text-orange-700 disabled:opacity-50">إعادة للتعديل</button>
       </div>}
     </section>

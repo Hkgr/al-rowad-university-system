@@ -14,6 +14,7 @@ import TeacherSessionsTab from '../components/TeacherSessionsTab'
 import {
   academicRankLabel,
   assignmentStatusLabel,
+  contractTypeLabel,
   buildTeacherTimeline,
   displayValue,
   fullTeacherName,
@@ -403,6 +404,7 @@ export default function DeanTeacherProfile() {
                 <InfoField label="الاسم" value={name} />
                 <InfoField label="الرقم الوظيفي" value={profile.employee?.employee_number} />
                 <InfoField label="الرتبة الأكاديمية" value={academicRankLabel(profile.academic_rank)} />
+                <InfoField label="نوع التعاقد" value={contractTypeLabel(profile.contract_type)} />
                 <InfoField label="الاختصاص" value={profile.specialization} />
                 <InfoField label="المكتب" value={profile.office_location} />
                 <InfoField label="حالة المدرس" value={profile.is_active ? 'نشط' : 'غير نشط'} />

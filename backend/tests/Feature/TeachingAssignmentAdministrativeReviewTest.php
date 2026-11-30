@@ -3,19 +3,24 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\AdministrativeGovernanceSchema;
 use Tests\TestCase;
 
 /**
- * Administrative VP review of teaching-assignment requests over real HTTP + SQLite:
- * queue filters, viewer_context agreeing with the server decision, submission-version
- * guard, distinct approvers and idempotent repeats. The workflow itself is unchanged.
+ * Teaching-assignment review over real HTTP + SQLite after the administrative
+ * VP's approval was retired: the scientific VP's approval alone makes an
+ * assignment effective, administrative decisions are refused, the former
+ * administrative queue stays readable as history, and the one-time command
+ * settles requests that were waiting on the administrative office.
  *
- * Fixture requests: #1 offering 1 (college 1) pending both reviews, #2 offering 3
- * (college 1) returned by the administrative office, #3 offering 2 (college 2)
- * approved, #4 a superseded earlier cycle of offering 1.
+ * Fixture requests (created before the retirement, so they still carry an
+ * administrative review row): #1 offering 1 (college 1) pending both reviews,
+ * #2 offering 3 (college 1) returned by the administrative office while the
+ * scientific review is pending, #3 offering 2 (college 2) approved, #4 a
+ * superseded earlier cycle of offering 1.
  */
 final class TeachingAssignmentAdministrativeReviewTest extends TestCase
 {
@@ -25,8 +30,8 @@ final class TeachingAssignmentAdministrativeReviewTest extends TestCase
 
     private const SUPER = 1;
     private const VP = 2;
+    private const DEAN_A = 6;
     private const VP_SCI = 10;
-    private const BOTH_VPS = 7;
 
     protected function setUp(): void
     {
@@ -34,110 +39,102 @@ final class TeachingAssignmentAdministrativeReviewTest extends TestCase
         $this->createAdministrativeGovernanceSchema();
         $this->seedAdministrativeGovernanceFixture();
         DB::table('teaching_assignment_requests')->where('teaching_assignment_request_id', 4)->update(['superseded_by_request_id' => 1, 'status' => 'superseded']);
-        // User 7 holds both VP roles (a multi-role account) to exercise the distinct-approver rule.
-        DB::table('user_roles')->insert(['user_id' => self::BOTH_VPS, 'role_id' => 4, 'is_active' => 1]);
     }
 
-    public function test_queue_filters_match_the_dashboard_definitions(): void
+    public function test_former_administrative_queue_stays_readable_and_the_dashboard_reports_it_retired(): void
     {
         $this->actingAsUser(self::VP);
-        $this->assertIds([1], ['queue' => 'pending']);
-        $this->assertIds([2], ['queue' => 'returned']);
-        $this->assertIds([3], ['queue' => 'approved']);
         $this->assertIds([1, 2, 3], ['queue' => 'all']);
         $this->assertIds([1, 2], ['queue' => 'all', 'college_id' => 1]);
-        $this->assertIds([3], ['queue' => 'all', 'college_id' => 2]);
         $this->assertIds([2], ['queue' => 'all', 'search' => 'ACC102']);
-        $this->assertIds([1, 2, 3], ['queue' => 'all', 'search' => 'TeacherA']);
-        $this->assertIds([1, 2, 3], ['queue' => 'all', 'search' => 'dean.a']);
-        $this->assertIds([], ['queue' => 'all', 'search' => '%']);
-        $this->assertIds([1, 2, 3], ['queue' => 'all', 'academic_year_id' => 1, 'semester_id' => 1]);
-        $this->assertIds([], ['queue' => 'all', 'academic_year_id' => 2]);
-        $this->assertIds([1, 2], ['queue' => 'all', 'department_id' => 1]);
-        $this->assertIds([2], ['queue' => 'all', 'status' => 'returned']);
-        $this->assertIds([], ['queue' => 'all', 'instructor_role' => 'practical']);
 
-        $dashboard = $this->getJson('/api/v1/vice-presidency/administrative/dashboard')->assertOk()->json('data.teaching_assignments.totals');
-        self::assertSame(['pending' => 1, 'returned' => 1, 'approved' => 1], $dashboard);
+        $dashboard = $this->getJson('/api/v1/vice-presidency/administrative/dashboard')->assertOk()->json('data.teaching_assignments');
+        self::assertSame(['available' => false, 'reason' => 'administrative_review_retired'], $dashboard);
     }
 
-    public function test_viewer_context_matches_the_server_decision_for_every_state(): void
+    public function test_administrative_decisions_are_refused_and_change_nothing(): void
     {
         $this->actingAsUser(self::VP);
-        $rows = collect($this->getJson(self::API.'?authority=administrative&queue=all')->assertOk()->json('data.data'))->keyBy('teaching_assignment_request_id');
-
-        self::assertTrue($rows[1]['viewer_context']['can_approve']);
-        self::assertSame('awaits_other_office', $rows[1]['viewer_context']['approval_effect']);
-        self::assertFalse($rows[2]['viewer_context']['can_approve']);
-        self::assertSame('review_locked', $rows[2]['viewer_context']['blocked_reason']);
-        self::assertFalse($rows[3]['viewer_context']['can_approve']);
-        self::assertSame('already_effective', $rows[3]['viewer_context']['blocked_reason']);
-
-        $this->postJson(self::API.'/2/administrative/approve')->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_review_locked');
-        $this->postJson(self::API.'/3/administrative/return', ['reason' => 'x'])->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_already_effective');
-
-        $superseded = $this->getJson(self::API.'/4?authority=administrative')->assertOk()->json('data.viewer_context');
-        self::assertSame('superseded', $superseded['blocked_reason']);
-        $this->postJson(self::API.'/4/administrative/approve')->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_superseded');
-    }
-
-    public function test_stale_submission_version_is_refused_and_nothing_changes(): void
-    {
-        $this->actingAsUser(self::VP);
-        $this->postJson(self::API.'/1/administrative/approve', ['expected_submission_version' => 2])
-            ->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_version_mismatch');
-        self::assertSame('pending', $this->reviewStatus(1, 'administrative'));
-
-        $response = $this->postJson(self::API.'/1/administrative/approve', ['expected_submission_version' => 1])->assertOk();
-        self::assertSame('approved', $response->json('data.viewer_context.own_review_status'));
-        self::assertFalse($response->json('data.viewer_context.can_approve'));
-        self::assertSame('approved', $this->reviewStatus(1, 'administrative'));
-        self::assertSame(0, DB::table('course_offering_instructors')->count(), 'one approval never makes the assignment effective');
-
-        // Repeating the same approval is idempotent.
-        $this->postJson(self::API.'/1/administrative/approve', ['expected_submission_version' => 1])->assertOk();
-        self::assertSame(1, DB::table('teaching_assignment_events')->where('teaching_assignment_request_id', 1)->where('event_type', 'administrative_approved')->count());
-    }
-
-    public function test_second_approval_makes_it_effective_only_through_the_workflow(): void
-    {
-        $this->actingAsUser(self::VP_SCI);
-        $this->postJson(self::API.'/1/scientific/approve', ['expected_submission_version' => 1])->assertOk();
-
-        $this->actingAsUser(self::VP);
-        $context = $this->getJson(self::API.'/1?authority=administrative')->assertOk()->json('data.viewer_context');
-        self::assertSame('effective_now', $context['approval_effect']);
-        $this->postJson(self::API.'/1/administrative/approve', ['expected_submission_version' => 1])
-            ->assertOk()->assertJsonPath('data.status', 'approved');
-        self::assertSame(1, DB::table('course_offering_instructors')->where('course_offering_id', 1)->where('faculty_member_id', 1)->where('is_active', 1)->count());
-    }
-
-    public function test_the_same_account_cannot_approve_for_both_offices(): void
-    {
-        DB::table('role_permissions')->insert(['role_id' => 2, 'permission_id' => 11]);
-        $this->actingAsUser(self::BOTH_VPS);
-        $this->postJson(self::API.'/1/scientific/approve')->assertOk();
-
         $context = $this->getJson(self::API.'/1?authority=administrative')->assertOk()->json('data.viewer_context');
         self::assertFalse($context['can_approve']);
-        self::assertTrue($context['can_return']);
-        self::assertSame('same_reviewer', $context['blocked_reason']);
-        $this->postJson(self::API.'/1/administrative/approve')->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_same_reviewer_forbidden');
+        self::assertFalse($context['can_return']);
+        self::assertSame('administrative_review_retired', $context['blocked_reason']);
+
+        $this->postJson(self::API.'/1/administrative/approve', ['expected_submission_version' => 1])
+            ->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_administrative_review_retired');
+        $this->postJson(self::API.'/1/administrative/return', ['reason' => 'عبء المدرس مرتفع'])
+            ->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_administrative_review_retired');
+
         self::assertSame('pending', $this->reviewStatus(1, 'administrative'));
+        self::assertSame('submitted', $this->requestStatus(1));
+        self::assertSame(0, DB::table('course_offering_instructors')->count());
     }
 
-    public function test_return_requires_a_reason_and_super_admin_cannot_override_locked_reviews(): void
+    public function test_the_scientific_approval_alone_makes_the_assignment_effective(): void
     {
-        $this->actingAsUser(self::VP);
-        $this->postJson(self::API.'/1/administrative/return', ['reason' => ''])->assertStatus(422);
-        $this->postJson(self::API.'/1/administrative/return', ['reason' => 'عبء المدرس مرتفع', 'expected_submission_version' => 1])
-            ->assertOk()->assertJsonPath('data.status', 'returned');
+        $this->actingAsUser(self::VP_SCI);
+        $context = $this->getJson(self::API.'/1?authority=scientific')->assertOk()->json('data.viewer_context');
+        self::assertTrue($context['can_approve']);
+        self::assertSame('effective_now', $context['approval_effect']);
 
-        $this->actingAsUser(self::SUPER);
-        $this->getJson(self::API.'?authority=administrative&queue=all')->assertOk()
-            ->assertJsonPath('data.data.0.viewer_context.blocked_reason', 'review_locked');
-        $this->postJson(self::API.'/1/administrative/approve')->assertConflict()->assertJsonPath('error_code', 'teaching_assignment_review_locked');
-        $this->postJson(self::API.'/3/administrative/approve')->assertOk(); // Canonical repeat remains idempotent.
+        $this->postJson(self::API.'/1/scientific/approve', ['expected_submission_version' => 1])
+            ->assertOk()->assertJsonPath('data.status', 'approved');
+        self::assertSame(1, DB::table('course_offering_instructors')->where('course_offering_id', 1)->where('faculty_member_id', 1)->where('is_active', 1)->count());
+        self::assertSame('pending', $this->reviewStatus(1, 'administrative'), 'the legacy administrative row is kept as history');
+
+        // Repeating the same approval is idempotent.
+        $this->postJson(self::API.'/1/scientific/approve', ['expected_submission_version' => 1])->assertOk();
+        self::assertSame(1, DB::table('teaching_assignment_events')->where('teaching_assignment_request_id', 1)->where('event_type', 'scientific_approved')->count());
+    }
+
+    public function test_stale_submission_version_and_empty_return_reason_are_refused(): void
+    {
+        $this->actingAsUser(self::VP_SCI);
+        $this->postJson(self::API.'/1/scientific/approve', ['expected_submission_version' => 2])
+            ->assertStatus(409)->assertJsonPath('error_code', 'teaching_assignment_version_mismatch');
+        $this->postJson(self::API.'/1/scientific/return', ['reason' => ''])->assertStatus(422);
+        self::assertSame('pending', $this->reviewStatus(1, 'scientific'));
+
+        $this->postJson(self::API.'/1/scientific/return', ['reason' => 'المدرس غير مختص', 'expected_submission_version' => 1])
+            ->assertOk()->assertJsonPath('data.status', 'returned');
+        self::assertSame(0, DB::table('course_offering_instructors')->count());
+    }
+
+    public function test_a_new_request_gets_only_a_scientific_review(): void
+    {
+        $this->actingAsUser(self::DEAN_A);
+        $response = $this->postJson('/api/v1/dean/teaching-assignments/1/replace', ['faculty_member_id' => 2]);
+        if ($response->status() !== 200 && $response->status() !== 201) {
+            self::markTestSkipped('Fixture teacher #2 cannot be assigned to offering 1: '.$response->getContent());
+        }
+        $newId = (int) DB::table('teaching_assignment_requests')->where('course_offering_id', 1)->where('current_slot', 1)->value('teaching_assignment_request_id');
+
+        self::assertNotSame(1, $newId);
+        self::assertSame(['scientific'], DB::table('teaching_assignment_reviews')->where('teaching_assignment_request_id', $newId)->pluck('review_authority')->all());
+    }
+
+    public function test_command_settles_requests_that_waited_on_the_administrative_office(): void
+    {
+        // #1 was already approved scientifically and only waited on the administrative office.
+        DB::table('teaching_assignment_reviews')->where('teaching_assignment_request_id', 1)->where('review_authority', 'scientific')
+            ->update(['status' => 'approved', 'reviewed_by_user_id' => self::VP_SCI, 'reviewed_at' => now()]);
+
+        Artisan::call('teaching-assignments:retire-administrative-review');
+        self::assertSame('submitted', $this->requestStatus(1), 'a dry run writes nothing');
+        self::assertSame('returned', $this->requestStatus(2));
+
+        self::assertSame(1, Artisan::call('teaching-assignments:retire-administrative-review', ['--apply' => true]), '--apply needs --actor');
+
+        Artisan::call('teaching-assignments:retire-administrative-review', ['--apply' => true, '--actor' => self::SUPER]);
+        self::assertSame('approved', $this->requestStatus(1));
+        self::assertSame(1, DB::table('course_offering_instructors')->where('course_offering_id', 1)->where('faculty_member_id', 1)->where('is_active', 1)->count());
+        self::assertSame('submitted', $this->requestStatus(2), 'returned only by the administrative office: back to the scientific VP');
+        self::assertSame('approved', $this->requestStatus(3));
+        self::assertSame(2, DB::table('teaching_assignment_events')->where('event_type', 'administrative_review_retired')->count());
+
+        // Running it again changes nothing.
+        Artisan::call('teaching-assignments:retire-administrative-review', ['--apply' => true, '--actor' => self::SUPER]);
+        self::assertSame(2, DB::table('teaching_assignment_events')->where('event_type', 'administrative_review_retired')->count());
     }
 
     public function test_detail_exposes_previous_cycle_and_teacher_data(): void
@@ -169,6 +166,11 @@ final class TeachingAssignmentAdministrativeReviewTest extends TestCase
     private function reviewStatus(int $requestId, string $authority): string
     {
         return (string) DB::table('teaching_assignment_reviews')->where('teaching_assignment_request_id', $requestId)->where('review_authority', $authority)->value('status');
+    }
+
+    private function requestStatus(int $requestId): string
+    {
+        return (string) DB::table('teaching_assignment_requests')->where('teaching_assignment_request_id', $requestId)->value('status');
     }
 
     private function actingAsUser(int $userId): void

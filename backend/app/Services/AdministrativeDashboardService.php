@@ -4,9 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Support\AdministrativeGovernanceException;
-use App\Support\TeachingAssignmentWorkflow;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Administrative VP home indicators. Every figure is a grouped COUNT query; nothing
@@ -15,8 +13,6 @@ use Illuminate\Support\Facades\Schema;
  */
 class AdministrativeDashboardService
 {
-    public function __construct(private readonly TeachingAssignmentWorkflowService $workflow) {}
-
     /** @param array{academic_year_id?:int, semester_id?:int, college_id?:int} $filters */
     public function payload(User $user, array $filters): array
     {
@@ -118,65 +114,13 @@ class AdministrativeDashboardService
     }
 
     /**
-     * Administrative review queue counts, with the same definitions as the queue page:
-     * pending = administrative review pending; returned/approved = request status.
+     * Teaching assignments no longer have an administrative review queue.
      */
     private function teachingAssignments(User $user, array $filters, ?int $collegeId): array
     {
-        if (! Schema::hasTable('teaching_assignment_requests') || ! Schema::hasTable('teaching_assignment_reviews')) {
-            return ['available' => false, 'reason' => 'workflow_schema_missing'];
-        }
-        if (! $user->hasPermission(TeachingAssignmentWorkflow::PERMISSION_REVIEW_ADMINISTRATIVE)) {
-            return ['available' => false, 'reason' => 'review_permission_missing'];
-        }
-
-        // Same population as the review queue (current slot + the viewer's offering scope),
-        // taken as a sub-select so the joins below cannot make its columns ambiguous.
-        $queueIds = $this->workflow->reviewQueueQuery($user, TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE)
-            ->select('teaching_assignment_requests.teaching_assignment_request_id')
-            ->toBase();
-        $query = DB::table('teaching_assignment_requests')
-            ->whereIn('teaching_assignment_requests.teaching_assignment_request_id', $queueIds)
-            ->join('teaching_assignment_reviews as v', function ($join): void {
-                $join->on('v.teaching_assignment_request_id', '=', 'teaching_assignment_requests.teaching_assignment_request_id')
-                    ->where('v.review_authority', TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE);
-            })
-            ->join('course_offerings as o', 'o.course_offering_id', '=', 'teaching_assignment_requests.course_offering_id')
-            ->leftJoin('departments as od', 'od.department_id', '=', 'o.department_id')
-            ->leftJoin('academic_programs as ap', 'ap.academic_program_id', '=', 'o.academic_program_id')
-            ->leftJoin('departments as pd', 'pd.department_id', '=', 'ap.department_id');
-        foreach (['academic_year_id', 'semester_id'] as $column) {
-            if (isset($filters[$column])) {
-                $query->where('o.'.$column, (int) $filters[$column]);
-            }
-        }
-        if ($collegeId !== null) {
-            $query->whereRaw('COALESCE(od.college_id, pd.college_id) = ?', [$collegeId]);
-        }
-
-        $rows = $query
-            ->selectRaw('COALESCE(od.college_id, pd.college_id) as college_id')
-            ->selectRaw("SUM(CASE WHEN v.status = 'pending' THEN 1 ELSE 0 END) as pending")
-            ->selectRaw("SUM(CASE WHEN teaching_assignment_requests.status = 'returned' THEN 1 ELSE 0 END) as returned")
-            ->selectRaw("SUM(CASE WHEN teaching_assignment_requests.status = 'approved' THEN 1 ELSE 0 END) as approved")
-            ->groupByRaw('COALESCE(od.college_id, pd.college_id)')
-            ->get();
-
-        $totals = ['pending' => 0, 'returned' => 0, 'approved' => 0];
-        $byCollege = [];
-        foreach ($rows as $row) {
-            foreach ($totals as $key => $value) {
-                $totals[$key] = $value + (int) $row->{$key};
-            }
-            $byCollege[] = [
-                'college_id' => $row->college_id !== null ? (int) $row->college_id : null,
-                'pending' => (int) $row->pending,
-                'returned' => (int) $row->returned,
-                'approved' => (int) $row->approved,
-            ];
-        }
-
-        return ['available' => true, 'totals' => $totals, 'by_college' => $byCollege];
+        // Teaching assignments are approved by the scientific VP alone; there is
+        // no administrative review queue to count any more.
+        return ['available' => false, 'reason' => 'administrative_review_retired'];
     }
 
     private function distribution($rows): array

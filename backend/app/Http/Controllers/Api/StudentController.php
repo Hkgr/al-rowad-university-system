@@ -516,6 +516,52 @@ class StudentController extends ApiController
         return $this->successResponse($gradeService->calculateCgpa($student));
     }
 
+    /**
+     * Term GPA for a chosen year/semester plus the cumulative GPA, for one
+     * page of the dean's students list. Read-only: it reuses the same
+     * GradeService calculations as the gpa/cgpa endpoints above, and students
+     * outside the caller's data scope are left out of the result.
+     *
+     * Without academic_year_id/semester_id the latest term that has officially
+     * approved results is used, and the response says which term that was.
+     */
+    public function gpaSummary(Request $request, GradeService $gradeService, DataScopeService $dataScope): JsonResponse
+    {
+        abort_unless($request->user()->hasPermission('grades.view'), 403);
+        $validated = $request->validate([
+            'student_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'student_ids.*' => ['required', 'integer', 'min:1'],
+            'academic_year_id' => ['required_with:semester_id', 'integer', 'exists:academic_years,academic_year_id'],
+            'semester_id' => ['required_with:academic_year_id', 'integer', 'exists:semesters,semester_id'],
+        ]);
+
+        $term = isset($validated['academic_year_id'])
+            ? ['academic_year_id' => (int) $validated['academic_year_id'], 'semester_id' => (int) $validated['semester_id']]
+            : $gradeService->latestOfficialResultsTerm();
+        $studentIds = array_values(array_unique(array_map('intval', $validated['student_ids'])));
+
+        $students = $dataScope->scopeStudents(Student::query(), $request->user())
+            ->whereIn('student_id', $studentIds)
+            ->get();
+
+        $rows = $students->map(fn (Student $student): array => [
+            'student_id' => (int) $student->student_id,
+            'term_gpa' => $term === null
+                ? null
+                : ($gradeService->calculateGpa($student, $term['academic_year_id'], $term['semester_id'])['gpa'] ?? null),
+            'cgpa' => $gradeService->calculateCgpa($student)['cgpa'] ?? null,
+        ])->values();
+
+        $academicYearId = $term['academic_year_id'] ?? null;
+        $semesterId = $term['semester_id'] ?? null;
+
+        return $this->successResponse([
+            'academic_year_id' => $academicYearId,
+            'semester_id' => $semesterId,
+            'students' => $rows,
+        ]);
+    }
+
     public function attendance(Student $student, Request $request, AttendanceService $service): JsonResponse
     {
         abort_unless($request->user()->hasPermission('attendance.view'), 403);

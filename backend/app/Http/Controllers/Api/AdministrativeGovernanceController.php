@@ -123,6 +123,7 @@ class AdministrativeGovernanceController extends Controller
             'email' => ['sometimes', 'nullable', 'email', 'max:150', Rule::unique('employees', 'email')],
             'hire_date' => ['sometimes', 'nullable', 'date'],
             'academic_rank' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'contract_type' => ['sometimes', 'nullable', Rule::in(FacultyMember::CONTRACT_TYPES)],
             'specialization' => ['sometimes', 'nullable', 'string', 'max:150'],
             'office_location' => ['sometimes', 'nullable', 'string', 'max:100'],
             'college_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
@@ -144,6 +145,7 @@ class AdministrativeGovernanceController extends Controller
         $this->access->authorize($request->user(), AdministrativeGovernance::FACULTY_MANAGE);
         $data = $request->validate([
             'academic_rank' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'contract_type' => ['sometimes', 'nullable', Rule::in(FacultyMember::CONTRACT_TYPES)],
             'specialization' => ['sometimes', 'nullable', 'string', 'max:150'],
             'office_location' => ['sometimes', 'nullable', 'string', 'max:100'],
             'is_active' => ['sometimes', 'boolean'],

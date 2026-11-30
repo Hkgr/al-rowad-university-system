@@ -1493,6 +1493,30 @@ class GradeService
             );
     }
 
+    /**
+     * The most recent academic term (by year start date, then semester order)
+     * that has at least one course offering with officially approved results.
+     *
+     * @return array{academic_year_id: int, semester_id: int}|null
+     */
+    public function latestOfficialResultsTerm(): ?array
+    {
+        $row = CourseOffering::query()
+            ->join('academic_years as official_term_years', 'official_term_years.academic_year_id', '=', 'course_offerings.academic_year_id')
+            ->join('semesters as official_term_semesters', 'official_term_semesters.semester_id', '=', 'course_offerings.semester_id')
+            ->whereIn('course_offerings.course_offering_id', function ($subquery): void {
+                $this->constrainAuthoritativeApprovedGradeApproval($subquery);
+            })
+            ->orderByDesc('official_term_years.start_date')
+            ->orderByDesc('official_term_semesters.semester_order')
+            ->first(['course_offerings.academic_year_id', 'course_offerings.semester_id']);
+
+        return $row === null ? null : [
+            'academic_year_id' => (int) $row->academic_year_id,
+            'semester_id' => (int) $row->semester_id,
+        ];
+    }
+
     public function isOfficiallyVisibleAttempt(StudentCourseRegistration $registration): bool
     {
         return $registration->studentCourseResult !== null

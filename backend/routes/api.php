@@ -668,11 +668,13 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
     Route::apiResource('faculty-members', FacultyMemberController::class);
     Route::get('dean/dashboard', [DeanDashboardController::class, 'show'])
         ->middleware(\App\Http\Middleware\RequirePermission::class.':dashboards.view');
+    Route::get('dean/students/gpa-summary', [StudentController::class, 'gpaSummary']);
     Route::get('dean/course-offerings', [DeanCourseOfferingController::class, 'index']);
     Route::get('dean/course-offerings/{courseOffering}/students', [DeanCourseOfferingController::class, 'students']);
     Route::get('dean/course-offerings/{courseOffering}/sessions', [DeanCourseOfferingController::class, 'sessions']);
     Route::get('dean/course-offerings/{courseOffering}', [DeanCourseOfferingController::class, 'show']);
     Route::get('dean/registration-offerings', [DeanRegistrationOfferingController::class, 'index']);
+    Route::get('dean/registration-offerings/previous-failures', [DeanRegistrationOfferingController::class, 'previousFailures']);
     Route::post('dean/registration-offerings/open', [DeanRegistrationOfferingController::class, 'open']);
     Route::post('dean/registration-offerings/bulk-prepare', [DeanRegistrationOfferingController::class, 'bulkPrepare']);
     Route::post('dean/registration-offerings/{courseOffering}/open', [DeanRegistrationOfferingController::class, 'reopen']);

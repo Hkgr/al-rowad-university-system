@@ -5,11 +5,13 @@ import { apiRequest } from '../../../services/apiClient'
 import { hasPermission, PERMISSIONS } from '../../auth/auth'
 import DeanConfirmDialog from '../components/DeanConfirmDialog'
 import DeanTimetableDialog from '../components/DeanTimetableDialog'
+import DeanPreviousFailuresDialog from '../components/DeanPreviousFailuresDialog'
 import OfficialTimetable from '../../registration-requests/OfficialTimetable'
 import { firstApiErrorMessage, offeringStatusLabel, displayValue } from '../utils/teacherDisplay'
 import CourseRequirementBadges from '../../../components/academic/CourseRequirementBadges'
 import {
   instructorCoverageComplete,
+  instructorCoverageReadyToSend,
   instructorCoverageSummary,
   instructorRoleTeacherName,
 } from '../utils/courseOfferingDisplay'
@@ -39,6 +41,8 @@ import {
   existingGovernanceMinimums,
   governancePreparationIds,
   governanceProposalEditable,
+  canRemoveFromPreparation,
+  isRemovedFromPreparation,
   governanceSavePreview,
   governanceStatusLabel,
   isRegularMandatoryCourse,
@@ -383,6 +387,7 @@ function AddCourseDialog({
   levels,
   draftIds,
   selectedSemesterId,
+  failuresByCourse,
   onAdd,
   onClose,
 }) {
@@ -466,6 +471,11 @@ function AddCourseDialog({
                       <p className="text-[11.5px] text-text-light mt-1">
                         {displayValue(row.course?.credit_hours)} ساعات
                       </p>
+                      {failuresByCourse?.[String(row.course?.course_id)]?.students_count > 0 ? (
+                        <p className="text-[11.5px] font-bold text-amber-800 mt-1">
+                          راسبون سابقاً: {failuresByCourse[String(row.course?.course_id)].students_count}
+                        </p>
+                      ) : null}
                       <p className="text-[11.5px] text-text-light mt-1">{advisoryLevelLabel(row)}</p>
                       <p className="text-[11.5px] text-text-light mt-0.5">{advisorySemesterLabel(row, selectedSemesterId)}</p>
                       {advisorySemesterDiffers(row, selectedSemesterId) ? (
@@ -480,7 +490,7 @@ function AddCourseDialog({
                       disabled={blocked}
                       onClick={() => onAdd(row)}
                     >
-                      {blocked ? (persisted ? 'محفوظة' : 'مضافة') : 'إضافة إلى التجهيز'}
+                      {blocked ? (persisted ? (isRemovedFromPreparation(row) ? 'مُزالة — أرجعها من القائمة' : 'محفوظة') : 'مضافة') : 'إضافة إلى التجهيز'}
                     </button>
                   </div>
                 )
@@ -512,6 +522,9 @@ export default function DeanRegistrationOfferings() {
   const [semesterId, setSemesterId] = useState('')
   const [departmentId, setDepartmentId] = useState('')
   const [programId, setProgramId] = useState('')
+  const [previousFailures, setPreviousFailures] = useState({ programId: '', byCourse: {} })
+  const [failuresDialogRow, setFailuresDialogRow] = useState(null)
+  const [removalRow, setRemovalRow] = useState(null)
   const [planChoice, setPlanChoice] = useState(null)
   const [planOptions, setPlanOptions] = useState([])
   const [resolvedPlanId, setResolvedPlanId] = useState(null)
@@ -667,6 +680,35 @@ export default function DeanRegistrationOfferings() {
     return () => { active = false }
   }, [handleRequestError, programId, semesterId, yearId, planVersionId])
 
+  // Students of the program who failed a course before and have not passed it
+  // since. Read-only help for deciding which courses to open; a failure here
+  // only hides the hint and never blocks the planner.
+  useEffect(() => {
+    if (!programId) return undefined
+
+    let active = true
+
+    async function loadPreviousFailures() {
+      try {
+        const response = await apiRequest(`/v1/dean/registration-offerings/previous-failures?academic_program_id=${encodeURIComponent(programId)}`)
+        if (!active) return
+        const byCourse = Object.fromEntries(
+          (response?.data?.courses ?? []).map(entry => [String(entry.course_id), entry]),
+        )
+        setPreviousFailures({ programId: String(programId), byCourse })
+      } catch {
+        if (active) setPreviousFailures({ programId: String(programId), byCourse: {} })
+      }
+    }
+
+    loadPreviousFailures()
+    return () => { active = false }
+  }, [programId])
+
+  const failuresForCurrentProgram = previousFailures.programId === String(programId)
+    ? previousFailures.byCourse
+    : {}
+
   useEffect(() => {
     let active = true
     if (!yearId || !semesterId) { setMinimumReviews([]); return undefined }
@@ -718,10 +760,14 @@ export default function DeanRegistrationOfferings() {
     [draftIds, levels, semesterCode],
   )
 
-  const actualTermRows = useMemo(
+  const allTermRows = useMemo(
     () => actualTermPreparationRows(levels, preparationDraftIds),
     [levels, preparationDraftIds],
   )
+  // Courses the dean removed from preparation stay out of the prepared list
+  // (and out of "send"), and are listed separately so they can be put back.
+  const actualTermRows = useMemo(() => allTermRows.filter(row => !isRemovedFromPreparation(row)), [allTermRows])
+  const removedTermRows = useMemo(() => allTermRows.filter(isRemovedFromPreparation), [allTermRows])
 
   const preview = useMemo(
     () => governanceSavePreview(levels, preparationDraftIds),
@@ -863,15 +909,19 @@ export default function DeanRegistrationOfferings() {
     setError('')
     try {
       const minimum = minimumEnrollments[row.program_course_id]
-      const response = await apiRequest(`/v1/dean/registration-offerings/${offeringId}/proposal`, {
+      // Without minimum_enrollment the server keeps the stored value, so a
+      // course removed from preparation comes back with its minimum intact.
+      await apiRequest(`/v1/dean/registration-offerings/${offeringId}/proposal`, {
         method: 'PUT',
         body: JSON.stringify({
           is_selected: selected,
-          minimum_enrollment: selected && minimum !== '' && minimum != null ? Number(minimum) : null,
+          ...(selected && minimum !== '' && minimum != null ? { minimum_enrollment: Number(minimum) } : {}),
         }),
       })
       await reloadCatalog()
-      showNotice(response?.message || 'تم حفظ إعدادات الطرح الفصلي.')
+      showNotice(selected
+        ? 'أُعيدت المادة إلى التجهيز.'
+        : 'أُزيلت المادة من التجهيز. يمكنك إرجاعها من قسم «مواد أُزيلت من التجهيز».')
     } catch (requestError) {
       setError(handleRequestError(requestError, 'تعذّر حفظ إعدادات الطرح الفصلي.'))
     } finally {
@@ -1000,7 +1050,9 @@ export default function DeanRegistrationOfferings() {
     try {
       for (const row of rows) {
         const offering = row.offering
-        const complete = instructorCoverageComplete(offering.instructor_coverage)
+        // Ready = teachers approved, or proposed and sent along with the
+        // offering; the scientific VP approves the assignment, then the offering.
+        const complete = instructorCoverageReadyToSend(offering)
         const mandatory = isRegularMandatoryCourse(row, semesterCode)
         try {
           if (complete) {
@@ -1357,6 +1409,7 @@ export default function DeanRegistrationOfferings() {
                       <th className="py-2 font-bold">الحالة</th>
                       <th className="py-2 font-bold">المدرسون</th>
                       <th className="py-2 font-bold">الحوكمة</th>
+                      <th className="py-2 font-bold">إجراء</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1364,26 +1417,39 @@ export default function DeanRegistrationOfferings() {
                       const offering = row.offering
                       const coverage = offering?.instructor_coverage
                       const complete = instructorCoverageComplete(coverage)
+                      const readyToSend = instructorCoverageReadyToSend(offering)
                       const mandatory = isRegularMandatoryCourse(row, semesterCode)
+                      const failuresCount = failuresForCurrentProgram[String(row.course?.course_id)]?.students_count ?? 0
                       const statusLabel = !offering
                         ? 'غير محفوظ'
                         : offering.status === 'open'
                           ? 'مفتوح'
                           : complete
                             ? 'محفوظ — مغلق'
-                            : 'بانتظار اكتمال التكليف'
+                            : readyToSend
+                              ? 'التكليف بانتظار النائب العلمي'
+                              : 'بانتظار اكتمال التكليف'
                       return (
                         <tr key={row.program_course_id} className="border-b border-primary/8 align-top">
                           <td className="py-2.5 pe-3">
                             <span className="font-mono font-black text-primary-dark">{displayValue(row.course?.course_code)}</span>
                             <span className="block font-bold text-text-dark">{displayValue(row.course?.course_name)}</span>
+                            {failuresCount > 0 ? (
+                              <button
+                                type="button"
+                                className="block mt-1 text-[12px] font-bold text-amber-800 hover:underline"
+                                onClick={() => setFailuresDialogRow(row)}
+                              >
+                                راسبون سابقاً: {failuresCount} — عرض
+                              </button>
+                            ) : null}
                           </td>
                           <td className="py-2.5">{row.course_type === 'mandatory' ? 'إجباري' : 'اختياري'}</td>
                           <td className="py-2.5">{statusLabel}</td>
                           <td className="py-2.5">{offering ? instructorCoverageSummary(coverage) : '—'}</td>
                           <td className="py-2.5">
                             {offering ? governanceStatusLabel(offering.semester_offering_governance?.status, offering.semester_offering_governance?.materialized_at, offering.status) : '—'}
-                            {mandatory && offering && offering.status === 'closed' && !complete ? (
+                            {mandatory && offering && offering.status === 'closed' && !readyToSend ? (
                               <span className="block text-[11.5px] font-bold text-amber-800">استثناء تلقائي عند الإرسال</span>
                             ) : null}
                             {offering ? (
@@ -1392,6 +1458,24 @@ export default function DeanRegistrationOfferings() {
                               </button>
                             ) : null}
                           </td>
+                          <td className="py-2.5">
+                            {canManageLocal && canRemoveFromPreparation(row, semesterCode) ? (
+                              <button
+                                type="button"
+                                className="px-3 py-1.5 border border-primary/20 rounded-[10px] text-[12px] font-bold text-text-gray hover:bg-primary/5 disabled:opacity-40"
+                                disabled={Boolean(busyIds.bulk) || Boolean(offering && busyIds[`off-${offering.course_offering_id}`])}
+                                onClick={() => (offering
+                                  ? setRemovalRow(row)
+                                  : setDraftIds(current => current.filter(item => Number(item) !== Number(row.program_course_id))))}
+                              >
+                                إزالة من التجهيز
+                              </button>
+                            ) : mandatory && offering?.status !== 'open' ? (
+                              <span className="text-[11.5px] text-text-light">إجبارية للفصل</span>
+                            ) : (
+                              <span className="text-[11.5px] text-text-light">—</span>
+                            )}
+                          </td>
                         </tr>
                       )
                     })}
@@ -1399,6 +1483,38 @@ export default function DeanRegistrationOfferings() {
                 </table>
               </div>
             )}
+
+            {removedTermRows.length > 0 ? (
+              <details className="mt-4 rounded-[12px] border border-primary/12 bg-primary/[0.03] px-3.5 py-2.5">
+                <summary className="cursor-pointer text-[13px] font-bold text-text-dark">
+                  مواد أُزيلت من التجهيز ({removedTermRows.length})
+                </summary>
+                <p className="mt-2 text-[12px] text-text-light">
+                  لا تظهر في الجدول ولا تُرسل للاعتماد العلمي. يمكنك إرجاع أي منها إلى التجهيز.
+                </p>
+                <ul className="mt-2 space-y-1.5">
+                  {removedTermRows.map(row => (
+                    <li key={row.program_course_id} className="flex items-center justify-between gap-3 text-[13px]">
+                      <span>
+                        <span className="font-mono font-black text-primary-dark">{displayValue(row.course?.course_code)}</span>
+                        {' — '}
+                        <span className="font-bold text-text-dark">{displayValue(row.course?.course_name)}</span>
+                      </span>
+                      {canManageLocal ? (
+                        <button
+                          type="button"
+                          className="shrink-0 px-3 py-1.5 border border-primary/20 rounded-[10px] text-[12px] font-bold text-primary-dark hover:bg-primary/5 disabled:opacity-40"
+                          disabled={Boolean(busyIds.bulk) || Boolean(busyIds[`off-${row.offering.course_offering_id}`])}
+                          onClick={() => { void updateGovernanceSelection(row, true) }}
+                        >
+                          إرجاع إلى التجهيز
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
           </section>
 
           <section className="bg-white border border-primary/12 rounded-[16px] p-4 mb-5 shadow-[0_2px_10px_rgba(26,46,16,0.05)]">
@@ -1491,10 +1607,41 @@ export default function DeanRegistrationOfferings() {
           levels={levels}
           draftIds={draftIds}
           selectedSemesterId={semesterId}
+          failuresByCourse={failuresForCurrentProgram}
           onAdd={addCourseToDraft}
           onClose={() => setAddLevel(null)}
         />
       )}
+
+      {removalRow ? (
+        <DeanConfirmDialog
+          title="إزالة المادة من التجهيز"
+          warning="لن تظهر المادة في جدول التجهيز ولن تُرسل للاعتماد العلمي. لا يُحذف شيء، ويمكنك إرجاعها لاحقًا من قسم «مواد أُزيلت من التجهيز»."
+          confirmLabel="إزالة من التجهيز"
+          confirmTone="primary"
+          busy={Boolean(busyIds[`off-${removalRow.offering?.course_offering_id}`])}
+          onCancel={() => setRemovalRow(null)}
+          onConfirm={() => {
+            const row = removalRow
+            setRemovalRow(null)
+            void updateGovernanceSelection(row, false)
+          }}
+        >
+          <p className="text-[13px] text-text-dark">
+            <span className="font-mono font-black text-primary-dark">{displayValue(removalRow.course?.course_code)}</span>
+            {' — '}
+            <span className="font-bold">{displayValue(removalRow.course?.course_name)}</span>
+          </p>
+        </DeanConfirmDialog>
+      ) : null}
+
+      {failuresDialogRow ? (
+        <DeanPreviousFailuresDialog
+          course={failuresDialogRow.course}
+          failures={failuresForCurrentProgram[String(failuresDialogRow.course?.course_id)]}
+          onClose={() => setFailuresDialogRow(null)}
+        />
+      ) : null}
 
       {timetableEditor ? (
         <DeanTimetableDialog

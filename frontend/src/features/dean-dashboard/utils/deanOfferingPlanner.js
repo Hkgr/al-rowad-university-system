@@ -169,6 +169,31 @@ export function governanceProposalEditable(governance) {
     && !governance?.materialized_at
 }
 
+// A saved (closed, not yet sent) offering the dean took out of preparation:
+// its governance draft is deselected. It is hidden from the prepared list and
+// can be put back from the "removed" section.
+export function isRemovedFromPreparation(row) {
+  const offering = row?.offering
+  const governance = offering?.semester_offering_governance
+  return Boolean(offering)
+    && offering.status === 'closed'
+    && governance?.is_selected === false
+    && governanceProposalEditable(governance)
+}
+
+// The dean may take this row out of preparation: an unsaved local draft, or a
+// saved offering whose draft was not sent yet. Mandatory courses of a regular
+// semester must be offered and cannot be removed.
+export function canRemoveFromPreparation(row, semesterCode) {
+  if (isRegularMandatoryCourse(row, semesterCode)) return false
+  const offering = row?.offering
+  if (!offering) return true
+  const governance = offering.semester_offering_governance
+  return offering.status === 'closed'
+    && governance?.is_selected === true
+    && governanceProposalEditable(governance)
+}
+
 export function existingGovernanceMinimums(levels) {
   const result = {}
   flattenCatalogCourses(levels).forEach(row => {

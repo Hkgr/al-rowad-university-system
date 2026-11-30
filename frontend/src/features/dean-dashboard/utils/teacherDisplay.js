@@ -8,6 +8,35 @@ const ACADEMIC_RANK_LABELS = {
   'assistant professor': 'أستاذ مساعد',
 }
 
+// Values stored in faculty_members.academic_rank when picked from the list.
+// They match the forms academicRankLabel() and the HR pages already translate.
+export const ACADEMIC_RANK_OPTIONS = [
+  { value: 'Instructor', label: 'مدرس' },
+  { value: 'Assistant Professor', label: 'أستاذ مساعد' },
+  { value: 'Professor', label: 'أستاذ' },
+  { value: 'Associate Professor', label: 'أستاذ مشارك' },
+  { value: 'Lecturer', label: 'محاضر' },
+]
+
+// faculty_members.contract_type, recorded by the administrative VP.
+export const CONTRACT_TYPE_OPTIONS = [
+  { value: 'full_time', label: 'كلي' },
+  { value: 'part_time', label: 'جزئي' },
+  { value: 'hourly', label: 'بالساعات' },
+]
+
+export function contractTypeLabel(value) {
+  return CONTRACT_TYPE_OPTIONS.find(option => option.value === value)?.label ?? 'غير محدد'
+}
+
+// Options for a rank <select>: the fixed list, plus the current value when it
+// is an older free-text rank, so editing never silently drops it.
+export function academicRankSelectOptions(current) {
+  const raw = String(current ?? '').trim()
+  if (!raw || ACADEMIC_RANK_OPTIONS.some(option => option.value === raw)) return ACADEMIC_RANK_OPTIONS
+  return [...ACADEMIC_RANK_OPTIONS, { value: raw, label: `${academicRankLabel(raw)} (قيمة سابقة)` }]
+}
+
 export const ASSIGNMENT_TYPE_OPTIONS = [
   { value: 'theoretical', label: 'لديه نظري' },
   { value: 'practical', label: 'لديه عملي' },

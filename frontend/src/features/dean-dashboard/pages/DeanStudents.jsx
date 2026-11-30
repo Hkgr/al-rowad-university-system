@@ -53,6 +53,13 @@ export default function DeanStudents() {
   const [programMap, setProgramMap] = useState({})
   const [levelMap, setLevelMap] = useState({})
   const [colleges, setColleges] = useState([])
+  const [academicYears, setAcademicYears] = useState([])
+  const [semesters, setSemesters] = useState([])
+  const [termYear, setTermYear] = useState('')
+  const [termSemester, setTermSemester] = useState('')
+  const [resolvedTerm, setResolvedTerm] = useState(null)
+  const [gpaCache, setGpaCache] = useState({})
+  const [gpaError, setGpaError] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [exportError, setExportError] = useState('')
@@ -76,15 +83,19 @@ export default function DeanStudents() {
       setError('')
 
       try {
-        const [students, programs, levels, colleges] = await Promise.all([
+        const [students, programs, levels, colleges, years, semesterRows] = await Promise.all([
           fetchAllPages('students'),
           fetchAllPages('academic-programs'),
           fetchAllPages('academic-levels'),
           fetchAllPages('colleges').catch(() => []),
+          fetchAllPages('academic-years').catch(() => []),
+          fetchAllPages('semesters').catch(() => []),
         ])
         if (!active) return
 
         setAllStudents(students)
+        setAcademicYears(Array.isArray(years) ? years : [])
+        setSemesters(Array.isArray(semesterRows) ? semesterRows : [])
         setProgramMap(Object.fromEntries(
           programs.map(program => [program.academic_program_id, program.program_name]),
         ))
@@ -167,6 +178,97 @@ export default function DeanStudents() {
     safePage * PAGE_SIZE,
   )
   const hasFilters = Boolean(search || filterProgram || filterLevel || filterStatus || filterGender)
+
+  // Term GPA: the dean picks a year and semester; until then the backend uses
+  // the latest term that has officially approved results and reports which one.
+  const requestedTermKey = termYear && termSemester ? `${termYear}-${termSemester}` : 'latest'
+  const effectiveYear = termYear || (resolvedTerm ? String(resolvedTerm.academic_year_id) : '')
+  const effectiveSemester = termSemester || (resolvedTerm ? String(resolvedTerm.semester_id) : '')
+  const pageStudentIdsKey = pageStudents.map(student => student.student_id).join(',')
+
+  useEffect(() => {
+    if (loading || !pageStudentIdsKey) return undefined
+    const missing = pageStudentIdsKey
+      .split(',')
+      .filter(id => !(`${requestedTermKey}|${id}` in gpaCache))
+    if (!missing.length) return undefined
+
+    let active = true
+
+    async function loadGpa() {
+      const params = new URLSearchParams()
+      missing.forEach(id => params.append('student_ids[]', id))
+      if (requestedTermKey !== 'latest') {
+        params.set('academic_year_id', termYear)
+        params.set('semester_id', termSemester)
+      }
+
+      try {
+        const response = await apiRequest(`/v1/dean/students/gpa-summary?${params.toString()}`)
+        const data = response?.data ?? {}
+        const byId = new Map((data.students ?? []).map(row => [String(row.student_id), row]))
+        if (requestedTermKey === 'latest' && data.academic_year_id && data.semester_id) {
+          setResolvedTerm({ academic_year_id: data.academic_year_id, semester_id: data.semester_id })
+        }
+        setGpaError('')
+        setGpaCache(current => {
+          const next = { ...current }
+          missing.forEach(id => { next[`${requestedTermKey}|${id}`] = byId.get(id) ?? null })
+          return next
+        })
+      } catch (requestError) {
+        if (!active) return
+        setGpaError(
+          requestError.status === 403
+            ? 'ليس لديك صلاحية لعرض معدلات الطلاب.'
+            : 'تعذّر تحميل معدلات الطلاب. يرجى المحاولة مرة أخرى.',
+        )
+      }
+    }
+
+    loadGpa()
+    return () => { active = false }
+  }, [gpaCache, loading, pageStudentIdsKey, requestedTermKey, termSemester, termYear])
+
+  const yearOptions = useMemo(() => (
+    [...academicYears]
+      .sort((a, b) => String(b.start_date ?? '').localeCompare(String(a.start_date ?? '')))
+      .map(year => ({ value: String(year.academic_year_id), label: year.year_name }))
+  ), [academicYears])
+
+  const semesterOptions = useMemo(() => (
+    [...semesters]
+      .sort((a, b) => (Number(a.semester_order) || 0) - (Number(b.semester_order) || 0))
+      .map(semester => ({ value: String(semester.semester_id), label: semester.semester_name }))
+  ), [semesters])
+
+  const termLabel = effectiveYear && effectiveSemester
+    ? [
+      semesterOptions.find(option => option.value === effectiveSemester)?.label,
+      yearOptions.find(option => option.value === effectiveYear)?.label,
+    ].filter(Boolean).join(' — ')
+    : ''
+
+  function selectGpaTerm(part, value) {
+    if (!value) {
+      setTermYear('')
+      setTermSemester('')
+      return
+    }
+    setTermYear(part === 'year' ? value : effectiveYear)
+    setTermSemester(part === 'semester' ? value : effectiveSemester)
+  }
+
+  function renderGpa(student, field) {
+    const key = `${requestedTermKey}|${student.student_id}`
+    if (!(key in gpaCache)) {
+      return <span className="text-[11px] text-text-light">{gpaError ? '—' : '…'}</span>
+    }
+    const value = gpaCache[key]?.[field]
+    return value == null
+      ? <span className="text-[11px] text-text-light">—</span>
+      : <span className="text-[13px] font-bold text-text-dark font-mono">{Number(value).toFixed(2)}</span>
+  }
   const canExport = !loading && !exporting && filteredStudents.length > 0
   const collegeName = colleges.length === 1
     ? colleges[0]?.college_name
@@ -366,6 +468,18 @@ export default function DeanStudents() {
       },
     },
     {
+      key: 'term_gpa',
+      header: 'المعدل الفصلي',
+      align: 'center',
+      render: student => renderGpa(student, 'term_gpa'),
+    },
+    {
+      key: 'cgpa',
+      header: 'المعدل التراكمي',
+      align: 'center',
+      render: student => renderGpa(student, 'cgpa'),
+    },
+    {
       key: 'phone',
       header: 'الهاتف',
       align: 'center',
@@ -537,6 +651,22 @@ export default function DeanStudents() {
               { value: 'female', label: 'أنثى' },
             ],
           },
+          {
+            key: 'gpa_year',
+            value: effectiveYear,
+            onChange: value => selectGpaTerm('year', value),
+            placeholder: 'سنة المعدل الفصلي',
+            minWidth: 150,
+            options: yearOptions,
+          },
+          {
+            key: 'gpa_semester',
+            value: effectiveSemester,
+            onChange: value => selectGpaTerm('semester', value),
+            placeholder: 'فصل المعدل الفصلي',
+            minWidth: 150,
+            options: semesterOptions,
+          },
         ]}
         hasActiveFilters={hasFilters}
         onClear={clearFilters}
@@ -546,6 +676,20 @@ export default function DeanStudents() {
       {error && (
         <div className="flex items-center justify-between gap-3 bg-red-500/6 border border-red-500/25 rounded-[12px] px-[18px] py-3 mb-4 text-[13.5px] text-red-600">
           <span>⚠ {error}</span>
+        </div>
+      )}
+
+      {!loading && (
+        <p className="text-[12px] text-text-light mb-3" dir="rtl">
+          {termLabel
+            ? `المعدل الفصلي معروض لـ: ${termLabel}${termYear && termSemester ? '' : ' (آخر فصل فيه نتائج معتمدة)'}`
+            : 'اختر السنة والفصل لعرض المعدل الفصلي.'}
+        </p>
+      )}
+
+      {gpaError && (
+        <div className="flex items-center justify-between gap-3 bg-amber-500/8 border border-amber-500/25 rounded-[12px] px-[18px] py-3 mb-4 text-[13.5px] text-amber-700">
+          <span>⚠ {gpaError}</span>
         </div>
       )}
 

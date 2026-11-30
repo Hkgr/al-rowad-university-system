@@ -119,13 +119,9 @@ export const administrativeVicePresidentNav = [
         assignedPermissions: [PERMISSIONS.vicePresidencyAdministrativeAccess],
         actualUniversityScope: true,
       },
-      {
-        to: '/vp/administrative/teaching-assignments',
-        Icon: FaChalkboardTeacher,
-        ar: 'تكليفات المدرسين',
-        en: 'Teaching assignments',
-        permissions: [PERMISSIONS.teachingAssignmentsView],
-      },
+      // Teaching assignments are approved by the scientific VP alone, so the
+      // administrative office no longer has a review queue in its menu. The
+      // route stays reachable as read-only history.
       { to: '/vp/administrative/hr', Icon: FaUserTie, ar: 'العاملون والاحتياجات', en: 'HR office', ...hrAccess(HR.view) },
       { to: '/vp/administrative/payroll', Icon: FaUserTie, ar: 'الرواتب', en: 'Payroll', ...payrollAccess(PERMISSIONS.ownerPayrollView) },
       { to: ADMINISTRATIVE_PATHS.faculty, Icon: FaUserTie, ar: 'إدارة المدرسين', en: 'Teachers', ...ADMINISTRATIVE_ACCESS.facultyView },
