@@ -3,6 +3,7 @@
 export const UNAVAILABLE_REASON_TEXT = Object.freeze({
   workflow_schema_missing: 'جداول دورة اعتماد التكليفات غير مهيأة في قاعدة البيانات.',
   review_permission_missing: 'حسابك لا يملك صلاحية المراجعة الإدارية للتكليفات، فلا تُعرض أعدادها.',
+  administrative_review_retired: 'تكليفات المدرسين تُعتمد من النائب العلمي فقط، ولم تعد تحتاج موافقة النائب الإداري.',
   request_failed: 'تعذّر تحميل المؤشرات من الخادم.',
 })
 
@@ -124,7 +125,7 @@ export function newTeacherPayload(form) {
       if (value) payload[key] = value
     })
   }
-  ;['academic_rank', 'specialization', 'office_location'].forEach(key => {
+  ;['academic_rank', 'contract_type', 'specialization', 'office_location'].forEach(key => {
     const value = String(form[key] ?? '').trim()
     if (value) payload[key] = value
   })

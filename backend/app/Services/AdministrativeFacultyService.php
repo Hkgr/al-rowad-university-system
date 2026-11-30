@@ -156,7 +156,7 @@ class AdministrativeFacultyService
                     'specialization' => $data['specialization'] ?? null,
                     'office_location' => $data['office_location'] ?? null,
                     'is_active' => true,
-                ]);
+                ] + (FacultyMember::supportsContractType() ? ['contract_type' => $data['contract_type'] ?? null] : []));
                 $this->audit($actor, 'faculty.profile_created', $ip, [
                     'faculty_member_id' => $member->faculty_member_id,
                     'employee_id' => $employee->employee_id,
@@ -186,11 +186,12 @@ class AdministrativeFacultyService
         return DB::transaction(function () use ($actor, $member, $data, $ip): FacultyMember {
             $member = FacultyMember::query()->lockForUpdate()->findOrFail($member->faculty_member_id);
             $employee = Employee::query()->lockForUpdate()->findOrFail($member->employee_id);
+            $profileFields = $this->profileFields();
             $before = [
-                'profile' => $member->only(['academic_rank', 'specialization', 'office_location', 'is_active']),
+                'profile' => $member->only($profileFields),
                 'contact' => $employee->only(['phone_number', 'email']),
             ];
-            $member->fill(array_intersect_key($data, array_flip(['academic_rank', 'specialization', 'office_location', 'is_active'])))->save();
+            $member->fill(array_intersect_key($data, array_flip($profileFields)))->save();
             $contact = array_intersect_key($data, array_flip(['phone_number', 'email']));
             if ($contact !== []) {
                 if (! empty($contact['email']) && Employee::query()->where('email', $contact['email'])->whereKeyNot($employee->employee_id)->exists()) {
@@ -202,7 +203,7 @@ class AdministrativeFacultyService
                 'faculty_member_id' => $member->faculty_member_id,
                 'before' => $before,
                 'after' => [
-                    'profile' => $member->only(['academic_rank', 'specialization', 'office_location', 'is_active']),
+                    'profile' => $member->only($profileFields),
                     'contact' => $employee->only(['phone_number', 'email']),
                 ],
             ]);
@@ -308,6 +309,15 @@ class AdministrativeFacultyService
         return (int) $id;
     }
 
+    /** @return list<string> faculty_members fields the administrative VP may edit */
+    private function profileFields(): array
+    {
+        return array_merge(
+            ['academic_rank', 'specialization', 'office_location', 'is_active'],
+            FacultyMember::supportsContractType() ? ['contract_type'] : [],
+        );
+    }
+
     private function summary(FacultyMember $member, array $colleges): array
     {
         $employee = $member->employee;
@@ -324,6 +334,8 @@ class AdministrativeFacultyService
             'employee_status' => $employee?->employeeStatus ? ['code' => $employee->employeeStatus->status_code, 'name' => $employee->employeeStatus->status_name] : null,
             'home_unit' => $employee?->organizationalUnit ? ['unit_id' => $employee->organizationalUnit->organizational_unit_id, 'unit_name' => $employee->organizationalUnit->unit_name] : null,
             'academic_rank' => $member->academic_rank,
+            'contract_type' => FacultyMember::supportsContractType() ? $member->contract_type : null,
+            'contract_type_available' => FacultyMember::supportsContractType(),
             'specialization' => $member->specialization,
             'office_location' => $member->office_location,
             'is_active' => (bool) $member->is_active,

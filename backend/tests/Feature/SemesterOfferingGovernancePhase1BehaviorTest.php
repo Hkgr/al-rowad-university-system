@@ -87,8 +87,8 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
     {
         $request = $this->draftRequest();
         $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
-        $coverage->shouldReceive('assertCompleteForNormalOpening')->once()->andThrow(
-            OfferingInstructorCoverageException::incomplete(['missing_roles' => ['theoretical']]),
+        $coverage->shouldReceive('assertCoveredOrPendingForSubmission')->once()->andThrow(
+            OfferingInstructorCoverageException::teacherNotProposed(['missing_roles' => ['theoretical']]),
         );
 
         try {
@@ -99,6 +99,40 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
             self::assertSame(0, (int) $request->fresh()->submission_version);
             self::assertSame(0, DB::table('semester_offering_reviews')->count());
         }
+    }
+
+    #[Test]
+    public function offering_sent_with_a_pending_assignment_cannot_be_approved_before_the_assignment(): void
+    {
+        $request = $this->submittedRequest();
+        $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
+        $coverage->shouldReceive('describe')->andReturn(self::PENDING_COVERAGE);
+        $coverage->shouldNotReceive('assertCompleteForNormalOpening');
+
+        $this->assertDomainCode(
+            fn () => $this->service($coverage, actualOpening: true)->approve($this->actor(scientific: true), $request),
+            'semester_offering_teaching_assignment_approval_first',
+        );
+        self::assertSame('closed', $request->courseOffering->fresh()->status);
+        self::assertSame('submitted', $request->fresh()->status);
+        self::assertSame('pending', DB::table('semester_offering_reviews')->value('status'));
+    }
+
+    #[Test]
+    public function submission_accepts_a_teacher_awaiting_approval_but_not_a_missing_one(): void
+    {
+        $offering = $this->draftRequest()->courseOffering;
+
+        $pending = Mockery::mock(CourseOfferingInstructorCoverageService::class)->makePartial();
+        $pending->shouldReceive('describe')->andReturn(self::PENDING_COVERAGE);
+        $pending->shouldReceive('pendingRoles')->andReturn(['theoretical']);
+        $pending->assertCoveredOrPendingForSubmission($offering);
+
+        $missing = Mockery::mock(CourseOfferingInstructorCoverageService::class)->makePartial();
+        $missing->shouldReceive('describe')->andReturn(self::PENDING_COVERAGE);
+        $missing->shouldReceive('pendingRoles')->andReturn([]);
+        $this->expectException(OfferingInstructorCoverageException::class);
+        $missing->assertCoveredOrPendingForSubmission($offering);
     }
 
     #[Test]
@@ -154,6 +188,7 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
         $this->resetWorkflowRows();
         $request = $this->submittedRequest();
         $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
+        $coverage->shouldReceive('describe')->andReturn(self::COMPLETE_COVERAGE);
         $coverage->shouldReceive('assertCompleteForNormalOpening')->once()->andThrow(
             OfferingInstructorCoverageException::incomplete(['missing_roles' => ['theoretical']]),
         );
@@ -357,10 +392,22 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
         return new CourseOfferingOpeningService($coverage, $invalidation, new SemesterOfferingNormalOpenGate());
     }
 
+    private const COMPLETE_COVERAGE = [
+        'required_roles' => ['theoretical'], 'covered_roles' => ['theoretical'], 'missing_roles' => [],
+        'complete' => true, 'components_defined' => true, 'roles' => [],
+    ];
+
+    private const PENDING_COVERAGE = [
+        'required_roles' => ['theoretical'], 'covered_roles' => [], 'missing_roles' => ['theoretical'],
+        'complete' => false, 'components_defined' => true, 'roles' => [],
+    ];
+
     private function passingCoverage(): CourseOfferingInstructorCoverageService
     {
         $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
         $coverage->shouldReceive('assertCompleteForNormalOpening')->zeroOrMoreTimes();
+        $coverage->shouldReceive('assertCoveredOrPendingForSubmission')->zeroOrMoreTimes();
+        $coverage->shouldReceive('describe')->zeroOrMoreTimes()->andReturn(self::COMPLETE_COVERAGE);
 
         return $coverage;
     }

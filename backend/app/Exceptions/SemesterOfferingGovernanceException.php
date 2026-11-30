@@ -25,6 +25,11 @@ class SemesterOfferingGovernanceException extends Exception
         return new self('يجب تجهيز الطرح وإرساله واعتماده من نائب الرئيس العلمي قبل فتحه.', 'semester_offering_scientific_approval_required');
     }
 
+    public static function teachingAssignmentApprovalFirst(): self
+    {
+        return new self('وافق أولًا على تكليف المدرس لهذا الطرح من قائمة تكليفات المدرسين، ثم اعتمد الطرح.', 'semester_offering_teaching_assignment_approval_first');
+    }
+
     public static function curriculumUnavailable(): self
     {
         return new self('لا يمكن ربط الطرح بعضوية حالية وحيدة في منهاج البرنامج.', 'semester_offering_curriculum_context_invalid');

@@ -396,32 +396,23 @@ final class AdministrativeGovernanceTest extends TestCase
         self::assertSame(2, $data['faculty']['university_total']);
         self::assertSame(1, $data['faculty']['without_college']);
         self::assertSame([['college_id' => 1, 'total' => 1]], $data['faculty']['by_college']);
-        // Workflow: see seedFixture — A: 1 pending + 1 returned, B: 1 approved.
-        self::assertSame(['pending' => 1, 'returned' => 1, 'approved' => 1], $data['teaching_assignments']['totals']);
-
         $filtered = $this->getJson(self::API.'/dashboard?college_id='.self::COLLEGE_B)->assertOk()->json('data');
         self::assertNull($filtered['students']['university_total']);
         self::assertSame([['college_id' => 2, 'total' => 1]], $filtered['students']['by_college']);
-        self::assertSame(['pending' => 0, 'returned' => 0, 'approved' => 1], $filtered['teaching_assignments']['totals']);
 
         $this->getJson(self::API.'/dashboard?semester_id=1')->assertStatus(422)->assertJsonPath('error_code', 'dashboard_semester_requires_year');
         $this->getJson(self::API.'/dashboard?college_id=999')->assertStatus(422)->assertJsonPath('error_code', 'dashboard_college_unknown');
-        $empty = $this->getJson(self::API.'/dashboard?academic_year_id=2')->assertOk()->json('data');
-        self::assertSame(['pending' => 0, 'returned' => 0, 'approved' => 0], $empty['teaching_assignments']['totals']);
     }
 
-    public function test_dashboard_marks_workflow_unavailable_instead_of_zero(): void
+    public function test_dashboard_marks_the_retired_assignment_review_unavailable_instead_of_zero(): void
     {
-        $this->actingAsUser(self::SUPER);
-        $data = $this->getJson(self::API.'/dashboard')->assertOk()->json('data');
-        self::assertTrue($data['teaching_assignments']['available']);
-
-        DB::table('role_permissions')->where('role_id', self::ROLE_VP)->where('permission_id', 6)->delete();
-        $this->actingAsUser(self::VP);
-        $data = $this->getJson(self::API.'/dashboard')->assertOk()->json('data');
-        self::assertFalse($data['teaching_assignments']['available']);
-        self::assertSame('review_permission_missing', $data['teaching_assignments']['reason']);
-        self::assertArrayNotHasKey('totals', $data['teaching_assignments']);
+        // Teaching assignments are approved by the scientific VP alone, so the
+        // administrative home has no review queue to count, for anyone.
+        foreach ([self::SUPER, self::VP] as $userId) {
+            $this->actingAsUser($userId);
+            $data = $this->getJson(self::API.'/dashboard')->assertOk()->json('data');
+            self::assertSame(['available' => false, 'reason' => 'administrative_review_retired'], $data['teaching_assignments']);
+        }
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

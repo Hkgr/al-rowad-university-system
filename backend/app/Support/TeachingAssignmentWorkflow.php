@@ -46,6 +46,9 @@ final class TeachingAssignmentWorkflow
 
     public const EVENT_SUPERSEDED = 'superseded';
 
+    /** A legacy request re-evaluated after the administrative approval was retired. */
+    public const EVENT_ADMINISTRATIVE_REVIEW_RETIRED = 'administrative_review_retired';
+
     public const EVENT_EFFECTIVE_CREATED = 'effective_assignment_created';
 
     public const EVENT_EFFECTIVE_CHANGED = 'effective_assignment_changed';

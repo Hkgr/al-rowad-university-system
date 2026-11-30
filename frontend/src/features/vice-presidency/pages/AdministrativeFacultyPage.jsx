@@ -8,11 +8,30 @@ import { changeAffiliation, createFaculty, fetchFaculty, fetchFacultyMember, loo
 import { canUseAdministrative } from '../utils/administrativeAccess'
 import { affiliationSourceLabel, affiliationText, facultyQuery, governanceError, newTeacherPayload } from '../utils/administrativeGovernance'
 import { Dialog, Field, Notice, dangerButton, headerButton, inputClass, primaryButton, secondaryButton } from '../components/GovernanceUi'
+import { CONTRACT_TYPE_OPTIONS, academicRankLabel, academicRankSelectOptions, contractTypeLabel } from '../../dean-dashboard/utils/teacherDisplay'
 
 const PER_PAGE = 15
-const EMPTY_FORM = { mode: 'new', employee_number: '', first_name: '', last_name: '', father_name: '', phone_number: '', email: '', hire_date: '', academic_rank: '', specialization: '', office_location: '', college_id: '', start_date: '', employee_id: '' }
+const EMPTY_FORM = { mode: 'new', employee_number: '', first_name: '', last_name: '', father_name: '', phone_number: '', email: '', hire_date: '', academic_rank: '', contract_type: '', specialization: '', office_location: '', college_id: '', start_date: '', employee_id: '' }
 
-function CreateTeacherModal({ colleges, onClose, onCreated }) {
+function RankSelect({ value, onChange }) {
+  return (
+    <select className={`${inputClass} mt-1`} value={value} onChange={e => onChange(e.target.value)}>
+      <option value="">غير محددة</option>
+      {academicRankSelectOptions(value).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  )
+}
+
+function ContractTypeSelect({ value, onChange }) {
+  return (
+    <select className={`${inputClass} mt-1`} value={value} onChange={e => onChange(e.target.value)}>
+      <option value="">غير محدد</option>
+      {CONTRACT_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  )
+}
+
+function CreateTeacherModal({ colleges, contractTypeAvailable, onClose, onCreated }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [lookup, setLookup] = useState(null)
   const [lookupState, setLookupState] = useState('idle')
@@ -108,7 +127,8 @@ function CreateTeacherModal({ colleges, onClose, onCreated }) {
             </>
           )}
 
-          <Field label="الرتبة العلمية" error={fieldErrors.academic_rank}><input className={`${inputClass} mt-1`} value={form.academic_rank} onChange={e => set('academic_rank', e.target.value)} /></Field>
+          <Field label="الرتبة العلمية" error={fieldErrors.academic_rank}><RankSelect value={form.academic_rank} onChange={value => set('academic_rank', value)} /></Field>
+          {contractTypeAvailable && <Field label="نوع التعاقد" error={fieldErrors.contract_type}><ContractTypeSelect value={form.contract_type} onChange={value => set('contract_type', value)} /></Field>}
           <Field label="الاختصاص" error={fieldErrors.specialization}><input className={`${inputClass} mt-1`} value={form.specialization} onChange={e => set('specialization', e.target.value)} /></Field>
           <Field label="المكتب" error={fieldErrors.office_location}><input className={`${inputClass} mt-1`} value={form.office_location} onChange={e => set('office_location', e.target.value)} /></Field>
           <Field label="الانتماء إلى كلية (اختياري)" error={fieldErrors.college_id} hint="يظهر المدرس للعميد في قائمة مدرسي كليته. ليس تكليفًا بمادة.">
@@ -140,7 +160,7 @@ function FacultyDetailPanel({ facultyMemberId, colleges, canManage, onClose, onC
     try {
       const json = await fetchFacultyMember(facultyMemberId)
       setDetail(json.data)
-      setEdit({ academic_rank: json.data.academic_rank ?? '', specialization: json.data.specialization ?? '', office_location: json.data.office_location ?? '', phone_number: json.data.phone_number ?? '', email: json.data.email ?? '', is_active: Boolean(json.data.is_active) })
+      setEdit({ academic_rank: json.data.academic_rank ?? '', contract_type: json.data.contract_type ?? '', specialization: json.data.specialization ?? '', office_location: json.data.office_location ?? '', phone_number: json.data.phone_number ?? '', email: json.data.email ?? '', is_active: Boolean(json.data.is_active) })
     } catch (err) {
       setError(governanceError(err).message)
     } finally {
@@ -286,7 +306,15 @@ function FacultyDetailPanel({ facultyMemberId, colleges, canManage, onClose, onC
             <section className="border border-primary/12 rounded-[12px] p-4 space-y-3">
               <h4 className="text-[14px] font-extrabold text-text-dark">تعديل الحقول المسموحة</h4>
               <div className="grid grid-cols-2 gap-3 max-[560px]:grid-cols-1">
-                {[['academic_rank', 'الرتبة العلمية'], ['specialization', 'الاختصاص'], ['office_location', 'المكتب'], ['phone_number', 'الهاتف'], ['email', 'البريد']].map(([key, label]) => (
+                <Field label="الرتبة العلمية" error={fieldErrors.academic_rank}>
+                  <RankSelect value={edit.academic_rank} onChange={value => setEdit(v => ({ ...v, academic_rank: value }))} />
+                </Field>
+                {detail.contract_type_available && (
+                  <Field label="نوع التعاقد" error={fieldErrors.contract_type}>
+                    <ContractTypeSelect value={edit.contract_type} onChange={value => setEdit(v => ({ ...v, contract_type: value }))} />
+                  </Field>
+                )}
+                {[['specialization', 'الاختصاص'], ['office_location', 'المكتب'], ['phone_number', 'الهاتف'], ['email', 'البريد']].map(([key, label]) => (
                   <Field key={key} label={label} error={fieldErrors[key]}>
                     <input className={`${inputClass} mt-1`} dir={key === 'email' || key === 'phone_number' ? 'ltr' : 'rtl'} value={edit[key]} onChange={e => setEdit(v => ({ ...v, [key]: e.target.value }))} />
                   </Field>
@@ -297,7 +325,15 @@ function FacultyDetailPanel({ facultyMemberId, colleges, canManage, onClose, onC
                 </label>
               </div>
               <button type="button" disabled={busy} className={primaryButton}
-                onClick={() => run(() => updateFaculty(facultyMemberId, { ...edit, email: edit.email.trim() || null }), edit.is_active ? null : 'تعطيل الملف يُخفي المدرس من قوائم الاختيار لدى العمداء. متابعة؟')}>
+                onClick={() => {
+                  const { contract_type: contractType, ...profile } = edit
+                  const payload = {
+                    ...profile,
+                    email: edit.email.trim() || null,
+                    ...(detail.contract_type_available ? { contract_type: contractType || null } : {}),
+                  }
+                  return run(() => updateFaculty(facultyMemberId, payload), edit.is_active ? null : 'تعطيل الملف يُخفي المدرس من قوائم الاختيار لدى العمداء. متابعة؟')
+                }}>
                 <FaSave className="text-[11px]" /> حفظ
               </button>
               <p className="text-[11px] text-text-light">حالة الموظف ونوعه ووحدته الأساسية تُدار من الموارد البشرية ولا تُعدّل هنا.</p>
@@ -357,7 +393,8 @@ export default function AdministrativeFacultyPage() {
   const columns = [
     { key: 'idx', header: '#', dir: 'rtl', cellClassName: 'text-[12px] text-text-light font-semibold w-10', render: (_, idx) => (filters.page - 1) * PER_PAGE + idx + 1 },
     { key: 'name', header: 'المدرس', dir: 'rtl', render: row => <div><div className="font-semibold text-[13.5px] text-text-dark">{row.full_name || '—'}</div><div className="text-[12px] text-text-gray">رقم الموظف {row.employee_number || '—'}</div></div> },
-    { key: 'rank', header: 'الرتبة / الاختصاص', dir: 'rtl', render: row => <div className="text-[12.5px]"><div className="text-text-dark">{row.academic_rank || '—'}</div><div className="text-text-light">{row.specialization || '—'}</div></div> },
+    { key: 'rank', header: 'الرتبة / الاختصاص', dir: 'rtl', render: row => <div className="text-[12.5px]"><div className="text-text-dark">{academicRankLabel(row.academic_rank)}</div><div className="text-text-light">{row.specialization || '—'}</div></div> },
+    ...(rows.some(row => row.contract_type_available) ? [{ key: 'contract_type', header: 'نوع التعاقد', dir: 'rtl', render: row => <span className={`text-[12.5px] ${row.contract_type ? 'text-text-dark font-semibold' : 'text-text-light'}`}>{contractTypeLabel(row.contract_type)}</span> }] : []),
     { key: 'colleges', header: 'الانتماء إلى الكليات', dir: 'rtl', render: row => <span className={`text-[12.5px] ${row.colleges?.length ? 'text-text-dark font-semibold' : 'text-text-light'}`}>{affiliationText(row.colleges)}</span> },
     { key: 'assignments', header: 'التكليفات النافذة', align: 'center', render: row => <span className="text-[12.5px] font-bold">{row.effective_assignments_count}</span> },
     { key: 'status', header: 'الحالة', dir: 'rtl', render: row => <div className="flex flex-col gap-1 items-start"><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${row.is_active ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'}`}>{row.is_active ? 'ملف مفعّل' : 'ملف غير مفعّل'}</span><span className="text-[11px] text-text-light">{row.employee_status?.name || row.employee_status?.code || '—'}</span></div> },
@@ -366,7 +403,7 @@ export default function AdministrativeFacultyPage() {
 
   return (
     <div className="py-6 px-2" dir="rtl">
-      {creating && <CreateTeacherModal colleges={colleges} onClose={() => setCreating(false)} onCreated={(member, message) => { setCreating(false); setSuccess(message || 'تم إنشاء الملف التدريسي.'); load(filters); setSelectedId(member.faculty_member_id) }} />}
+      {creating && <CreateTeacherModal colleges={colleges} contractTypeAvailable={rows.some(row => row.contract_type_available)} onClose={() => setCreating(false)} onCreated={(member, message) => { setCreating(false); setSuccess(message || 'تم إنشاء الملف التدريسي.'); load(filters); setSelectedId(member.faculty_member_id) }} />}
       {selectedId && <FacultyDetailPanel facultyMemberId={selectedId} colleges={colleges} canManage={canManage} onClose={() => setSelectedId(null)} onChanged={() => load(filters)} />}
 
       <div className="flex items-center justify-between mb-5 gap-4 flex-wrap">

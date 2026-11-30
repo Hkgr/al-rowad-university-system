@@ -18,6 +18,7 @@ export const EVENT_LABELS = {
   scientific_returned: 'إعادة علمية للعميد',
   administrative_approved: 'موافقة النائب الإداري',
   administrative_returned: 'إعادة إدارية للعميد',
+  administrative_review_retired: 'إلغاء شرط الموافقة الإدارية وإعادة تقييم الطلب',
   superseded: 'استبدال الطلب',
   effective_assignment_created: 'تفعيل التكليف',
   effective_assignment_changed: 'تغيير التكليف النافذ',
@@ -33,7 +34,7 @@ export const ACTION_LABELS = {
 
 // What the reviewer's decision would do, from viewer_context.approval_effect (server).
 export const APPROVAL_EFFECT_TEXT = {
-  effective_now: 'وافق المكتب الآخر مسبقًا؛ موافقتك ستجعل التكليف نافذًا فورًا عبر دورة الاعتماد.',
+  effective_now: 'موافقتك تجعل التكليف نافذًا فورًا؛ لا يحتاج التكليف موافقة أخرى.',
   awaits_other_office: 'بعد موافقتك يبقى الطلب بانتظار موافقة المكتب الآخر، ويبقى المدرس المعتمد الحالي نافذًا حتى ذلك.',
   already_effective: 'الطلب معتمد ونافذ؛ لا يوجد قرار مطلوب.',
   not_applicable: 'لا يوجد قرار متاح لك على هذا الطلب حاليًا.',
@@ -45,6 +46,7 @@ export const BLOCKED_REASON_TEXT = {
   already_effective: 'الطلب معتمد ونافذ.',
   review_locked: 'سجّل مكتبك قراره على هذه النسخة؛ ينتظر الطلب إعادة إرسال من العميد أو قرار المكتب الآخر.',
   same_reviewer: 'وافقتَ على هذا الطلب باسم المكتب الآخر؛ لا تُقبل الموافقتان من الحساب نفسه. يمكنك الإعادة فقط.',
+  administrative_review_retired: 'لم تعد تكليفات المدرسين تحتاج موافقة النائب الإداري؛ يكفي اعتماد النائب العلمي. هذه الصفحة للاطلاع فقط.',
 }
 
 // Server error_code → explanation shown with a reload action (403/409 from decide()).
@@ -55,6 +57,7 @@ export const DECISION_ERROR_TEXT = {
   teaching_assignment_already_effective: 'اعتُمد الطلب وأصبح نافذًا قبل قرارك.',
   teaching_assignment_review_locked: 'سُجّل قرار مكتبك على هذه النسخة مسبقًا (ربما من نافذة أخرى).',
   teaching_assignment_same_reviewer_forbidden: 'لا يمكن للحساب نفسه الموافقة باسم المكتبين.',
+  teaching_assignment_administrative_review_retired: 'لم تعد تكليفات المدرسين تحتاج موافقة النائب الإداري؛ يكفي اعتماد النائب العلمي.',
   administrative_review_forbidden: 'حسابك لا يملك دور النائب الإداري مع صلاحية المراجعة الإدارية المسندة.',
   scientific_review_forbidden: 'حسابك لا يملك دور النائب العلمي مع صلاحية المراجعة العلمية المسندة.',
   offering_outside_user_scope: 'الشعبة خارج نطاق حسابك.',

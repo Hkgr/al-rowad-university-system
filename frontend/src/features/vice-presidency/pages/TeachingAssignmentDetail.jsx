@@ -206,13 +206,15 @@ export default function TeachingAssignmentDetail({ office }) {
             <TeacherCard
               title="المدرس النافذ حاليًا"
               faculty={row.effective_faculty_member}
-              note={row.status === 'approved' ? null : 'يبقى نافذًا إلى أن يوافق المكتبان على الطلب.'}
+              note={row.status === 'approved' ? null : 'يبقى نافذًا إلى أن يوافق النائب العلمي على الطلب.'}
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <ReviewCard title="مراجعة النائب العلمي" review={row.scientific_review} highlight={authority === 'scientific'} />
-            <ReviewCard title="مراجعة النائب الإداري" review={row.administrative_review} highlight={authority === 'administrative'} />
+            {row.administrative_review ? (
+              <ReviewCard title="مراجعة النائب الإداري (سابقة — لم تعد مطلوبة)" review={row.administrative_review} highlight={false} />
+            ) : null}
           </div>
 
           {context && (

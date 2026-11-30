@@ -10,6 +10,7 @@ use App\Http\Requests\Dean\UpdateSemesterOfferingProposalRequest;
 use App\Models\CourseOffering;
 use App\Services\DeanRegistrationOfferingService;
 use App\Services\CourseOfferingScheduleService;
+use App\Services\PreviousCourseFailureService;
 use App\Services\SemesterOfferingGovernanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +41,26 @@ class DeanRegistrationOfferingController extends Controller
         return $this->successResponse(
             $this->registrationOfferings->catalog($request->user(), $validated)
         );
+    }
+
+    /**
+     * Students of the selected program who failed a course officially and
+     * have not passed it since, grouped by course. Read-only help for the
+     * dean's decision to open a course in the semester.
+     */
+    public function previousFailures(Request $request, PreviousCourseFailureService $failures): JsonResponse
+    {
+        $this->assertCanView($request);
+        $this->governance->assertDeanView($request->user());
+
+        $validated = $request->validate([
+            'academic_program_id' => ['required', 'integer', 'min:1', 'exists:academic_programs,academic_program_id'],
+        ]);
+
+        return $this->successResponse([
+            'academic_program_id' => (int) $validated['academic_program_id'],
+            'courses' => $failures->forProgram($request->user(), (int) $validated['academic_program_id']),
+        ]);
     }
 
     public function open(OpenDeanRegistrationOfferingRequest $request): JsonResponse

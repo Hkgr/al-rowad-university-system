@@ -13,6 +13,7 @@ use App\Models\TeachingAssignmentRequest;
 use App\Models\User;
 use App\Support\SemesterOfferingGovernance;
 use App\Support\SemesterOfferingOpeningProof;
+use App\Support\TeachingAssignmentWorkflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -149,7 +150,9 @@ class SemesterOfferingGovernanceService
             // becomes an immutable submitted-version snapshot on submit.
             $request->course_type = $programCourse->course_type;
             $request->is_selected = $selected;
-            $request->minimum_enrollment = $selected ? $minimum : null;
+            // Removing a course from preparation (deselecting) keeps its minimum
+            // enrollment, so putting it back restores it exactly as it was.
+            $request->minimum_enrollment = $minimum;
             $request->save();
             $this->event(
                 $request,
@@ -181,7 +184,9 @@ class SemesterOfferingGovernanceService
             $this->assertCurrentCurriculumIdentity($lockedOffering, $programCourse, true);
             $this->validateProposal($lockedOffering, $programCourse, (bool) $request->is_selected, $request->minimum_enrollment);
             $this->lockCoverageGraph($lockedOffering);
-            $this->coverage->assertCompleteForNormalOpening($lockedOffering);
+            // The dean may send the offering together with teacher assignments
+            // still awaiting the scientific VP; approve() requires them approved.
+            $this->coverage->assertCoveredOrPendingForSubmission($lockedOffering);
 
             $resubmission = (int) $request->submission_version > 0;
             $request->submission_version = (int) $request->submission_version + 1;
@@ -239,6 +244,14 @@ class SemesterOfferingGovernanceService
                 throw SemesterOfferingGovernanceException::proposalStale();
             }
             $this->validateProposal($lockedOffering, $programCourse, (bool) $request->is_selected, $request->minimum_enrollment);
+
+            // Order is enforced: the teacher assignments sent with the offering
+            // are approved first, then the offering itself.
+            $this->lockCoverageGraph($lockedOffering);
+            $coverage = $this->coverage->describe($lockedOffering);
+            if ($coverage['components_defined'] === true && $coverage['complete'] !== true) {
+                throw SemesterOfferingGovernanceException::teachingAssignmentApprovalFirst();
+            }
 
             $review->status = SemesterOfferingGovernance::REVIEW_APPROVED;
             $review->reviewed_by_user_id = $actor->user_id;
@@ -352,6 +365,21 @@ class SemesterOfferingGovernanceService
                 'academic_program' => $offering->academicProgram,
                 'college' => $offering->academicProgram?->department?->college,
                 'instructor_coverage' => $this->coverage->describe($offering),
+                // Teacher assignments sent with this offering that the scientific
+                // VP must approve before the offering itself can be approved.
+                'pending_teaching_assignments' => TeachingAssignmentRequest::query()
+                    ->with('facultyMember.employee')
+                    ->where('course_offering_id', $offering->course_offering_id)
+                    ->where('current_slot', 1)
+                    ->where('status', TeachingAssignmentWorkflow::STATUS_SUBMITTED)
+                    ->orderBy('instructor_role')
+                    ->get()
+                    ->map(fn (TeachingAssignmentRequest $assignment): array => [
+                        'teaching_assignment_request_id' => (int) $assignment->teaching_assignment_request_id,
+                        'instructor_role' => $assignment->instructor_role,
+                        'action_type' => $assignment->action_type ?? TeachingAssignmentWorkflow::ACTION_ASSIGN,
+                        'faculty_name' => trim(($assignment->facultyMember?->employee?->first_name ?? '').' '.($assignment->facultyMember?->employee?->last_name ?? '')) ?: null,
+                    ])->values()->all(),
             ],
             'submitted_by' => $request->submittedBy,
             'reviews' => $request->reviews->map(fn (SemesterOfferingReview $review): array => [

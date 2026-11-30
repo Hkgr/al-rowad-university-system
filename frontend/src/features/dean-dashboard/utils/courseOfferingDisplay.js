@@ -75,6 +75,22 @@ export function instructorCoverageComplete(coverage) {
   return Boolean(coverage?.complete)
 }
 
+// The teachers still missing are all proposed and waiting for the scientific
+// VP (offering.pending_assignment_roles from the server).
+export function instructorAssignmentsPendingApproval(offering) {
+  const coverage = offering?.instructor_coverage
+  if (!coverage?.components_defined || instructorCoverageComplete(coverage)) return false
+  const pending = new Set(offering?.pending_assignment_roles ?? [])
+  const missing = coverage?.missing_roles ?? []
+  return missing.length > 0 && missing.every(role => pending.has(role))
+}
+
+// The dean can send the offering for scientific approval: every required
+// teacher is approved, or proposed and sent along with the offering.
+export function instructorCoverageReadyToSend(offering) {
+  return instructorCoverageComplete(offering?.instructor_coverage) || instructorAssignmentsPendingApproval(offering)
+}
+
 export function instructorRoleTeacherName(coverage, role) {
   const name = coverage?.roles?.[role]?.name
   return name && String(name).trim() !== '' ? name : null

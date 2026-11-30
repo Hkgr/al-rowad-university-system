@@ -288,32 +288,68 @@ class TeachingAssignmentWorkflowService
         ));
     }
 
+    /** Retired: teaching assignments need the scientific VP's approval only. */
     public function approveAdministrative(User $user, TeachingAssignmentRequest $request, ?int $expectedSubmissionVersion = null): TeachingAssignmentRequest
     {
         $this->assertAdministrativeReviewer($user);
 
-        return $this->finishDecision($this->decide(
-            $user,
-            $request,
-            TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE,
-            TeachingAssignmentWorkflow::REVIEW_APPROVED,
-            null,
-            $expectedSubmissionVersion
-        ));
+        throw TeachingAssignmentException::administrativeReviewRetired();
     }
 
+    /** Retired: teaching assignments need the scientific VP's approval only. */
     public function returnAdministrative(User $user, TeachingAssignmentRequest $request, string $reason, ?int $expectedSubmissionVersion = null): TeachingAssignmentRequest
     {
         $this->assertAdministrativeReviewer($user);
 
-        return $this->finishDecision($this->decide(
-            $user,
-            $request,
-            TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE,
-            TeachingAssignmentWorkflow::REVIEW_RETURNED,
-            $reason,
-            $expectedSubmissionVersion
-        ));
+        throw TeachingAssignmentException::administrativeReviewRetired();
+    }
+
+    /**
+     * One-time catch-up for requests created before the administrative review
+     * was retired: re-evaluates a current request on its scientific review
+     * alone. An approval becomes effective with the scientific reviewer as its
+     * actor (falling back to $fallbackActor); other status changes are
+     * recorded with $fallbackActor. Without $apply nothing is written.
+     *
+     * @return string one of: approved, submitted, returned, unchanged, skipped:<reason>
+     *                (prefixed with "would_" when not applying)
+     */
+    public function reconcileWithoutAdministrativeReview(int $requestId, User $fallbackActor, bool $apply): string
+    {
+        $result = DB::transaction(function () use ($requestId, $fallbackActor, $apply): string {
+            [$offering, $current] = $this->lockOfferingThenRequest($requestId);
+            if ($current->status === TeachingAssignmentWorkflow::STATUS_SUPERSEDED || ! $current->isCurrent()) {
+                return 'skipped:not_current';
+            }
+
+            $reviews = $this->lockReviewsInOrder($current);
+            $scientific = $reviews->get(TeachingAssignmentWorkflow::AUTHORITY_SCIENTIFIC);
+            if ($scientific === null) {
+                return 'skipped:no_scientific_review';
+            }
+
+            $target = match ((string) $scientific->status) {
+                TeachingAssignmentWorkflow::REVIEW_APPROVED => TeachingAssignmentWorkflow::STATUS_APPROVED,
+                TeachingAssignmentWorkflow::REVIEW_RETURNED => TeachingAssignmentWorkflow::STATUS_RETURNED,
+                default => TeachingAssignmentWorkflow::STATUS_SUBMITTED,
+            };
+            if ((string) $current->status === $target) {
+                return 'unchanged';
+            }
+            if (! $apply) {
+                return 'would_'.$target;
+            }
+
+            $actor = $target === TeachingAssignmentWorkflow::STATUS_APPROVED && $scientific->reviewed_by_user_id !== null
+                ? (User::query()->find($scientific->reviewed_by_user_id) ?? $fallbackActor)
+                : $fallbackActor;
+            $this->recordEvent($current, TeachingAssignmentWorkflow::EVENT_ADMINISTRATIVE_REVIEW_RETIRED, $fallbackActor, 'Administrative approval is no longer required; re-evaluated on the scientific review.');
+            $outcome = $this->refreshAggregateAndMaterialize($actor, $offering, $current, $reviews);
+
+            return $outcome === null ? (string) $current->fresh()->status : 'skipped:'.$outcome;
+        });
+
+        return $result;
     }
 
     public function deanRequestsQuery(User $user)
@@ -369,7 +405,9 @@ class TeachingAssignmentWorkflowService
         $other = $reviews->firstWhere('review_authority', $otherAuthority);
 
         $blocked = null;
-        if (! $isReviewer) {
+        if ($authority === TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE) {
+            $blocked = 'administrative_review_retired';
+        } elseif (! $isReviewer) {
             $blocked = 'not_reviewer';
         } elseif ($request->status === TeachingAssignmentWorkflow::STATUS_SUPERSEDED || ! $request->isCurrent()) {
             $blocked = 'superseded';
@@ -379,18 +417,15 @@ class TeachingAssignmentWorkflowService
             $blocked = 'review_locked';
         }
 
-        $sameReviewer = $other !== null
-            && (string) $other->status === TeachingAssignmentWorkflow::REVIEW_APPROVED
-            && $other->reviewed_by_user_id !== null
-            && (int) $other->reviewed_by_user_id === (int) $user->user_id;
+        // With the administrative review retired, a scientific approval takes
+        // effect on its own and no second office can block or duplicate it.
+        $sameReviewer = false;
 
         $effect = 'not_applicable';
         if ($request->status === TeachingAssignmentWorkflow::STATUS_APPROVED) {
             $effect = 'already_effective';
         } elseif ($blocked === null) {
-            $effect = $other !== null && (string) $other->status === TeachingAssignmentWorkflow::REVIEW_APPROVED
-                ? 'effective_now'
-                : 'awaits_other_office';
+            $effect = 'effective_now';
         }
 
         return [
@@ -600,17 +635,16 @@ class TeachingAssignmentWorkflowService
         TeachingAssignmentRequest $request,
         Collection $reviews
     ): ?string {
+        // The scientific review alone decides. A legacy administrative review
+        // (from before it was retired) is history and is deliberately ignored.
         $scientific = $reviews->get(TeachingAssignmentWorkflow::AUTHORITY_SCIENTIFIC);
-        $administrative = $reviews->get(TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE);
-        if ($scientific === null || $administrative === null) {
+        if ($scientific === null) {
             return null;
         }
 
         $scientific->refresh();
-        $administrative->refresh();
 
-        if ($scientific->status === TeachingAssignmentWorkflow::REVIEW_RETURNED
-            || $administrative->status === TeachingAssignmentWorkflow::REVIEW_RETURNED) {
+        if ($scientific->status === TeachingAssignmentWorkflow::REVIEW_RETURNED) {
             $request->status = TeachingAssignmentWorkflow::STATUS_RETURNED;
             $request->approved_at = null;
             $request->save();
@@ -618,8 +652,7 @@ class TeachingAssignmentWorkflowService
             return null;
         }
 
-        if ($scientific->status === TeachingAssignmentWorkflow::REVIEW_APPROVED
-            && $administrative->status === TeachingAssignmentWorkflow::REVIEW_APPROVED) {
+        if ($scientific->status === TeachingAssignmentWorkflow::REVIEW_APPROVED) {
             $wasApproved = $request->status === TeachingAssignmentWorkflow::STATUS_APPROVED;
             $request->status = TeachingAssignmentWorkflow::STATUS_APPROVED;
             $request->approved_at = $request->approved_at ?? now();
@@ -859,18 +892,18 @@ class TeachingAssignmentWorkflowService
         $this->recordEvent($current, $eventType, $user, $notes);
     }
 
+    /**
+     * Only the scientific VP reviews teaching assignments. The administrative
+     * review was retired; older requests may still carry an administrative
+     * review row, which is kept as history and no longer affects the outcome.
+     */
     private function createPendingReviews(TeachingAssignmentRequest $request): void
     {
-        foreach ([
-            TeachingAssignmentWorkflow::AUTHORITY_SCIENTIFIC,
-            TeachingAssignmentWorkflow::AUTHORITY_ADMINISTRATIVE,
-        ] as $authority) {
-            TeachingAssignmentReview::query()->create([
-                'teaching_assignment_request_id' => $request->teaching_assignment_request_id,
-                'review_authority' => $authority,
-                'status' => TeachingAssignmentWorkflow::REVIEW_PENDING,
-            ]);
-        }
+        TeachingAssignmentReview::query()->create([
+            'teaching_assignment_request_id' => $request->teaching_assignment_request_id,
+            'review_authority' => TeachingAssignmentWorkflow::AUTHORITY_SCIENTIFIC,
+            'status' => TeachingAssignmentWorkflow::REVIEW_PENDING,
+        ]);
     }
 
     private function recordEvent(

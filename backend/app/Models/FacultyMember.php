@@ -12,9 +12,25 @@ class FacultyMember extends Model
 
     protected $primaryKey = 'faculty_member_id';
 
+    /** Contract types the administrative VP can record; NULL means not recorded yet. */
+    public const CONTRACT_TYPES = ['full_time', 'part_time', 'hourly'];
+
+    private static ?bool $contractTypeColumn = null;
+
+    /**
+     * Whether faculty_members.contract_type exists yet. The column comes from
+     * an explicit migration / manual SQL; until it runs, everything keeps
+     * working and contract_type is simply not read or written.
+     */
+    public static function supportsContractType(): bool
+    {
+        return self::$contractTypeColumn ??= \Illuminate\Support\Facades\Schema::hasColumn('faculty_members', 'contract_type');
+    }
+
     protected $fillable = [
         'employee_id',
         'academic_rank',
+        'contract_type',
         'specialization',
         'office_location',
         'is_active',

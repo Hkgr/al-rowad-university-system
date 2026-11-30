@@ -58,12 +58,6 @@ function WorkflowStatus({ title, component }) {
         <p className="text-[12px] text-amber-800">علمي — {workflow.scientific_review.reason}</p>
       )}
       <p className="text-[12px] text-text-dark">
-        موافقة النائب الإداري: <span className="font-bold">{reviewStatusLabel(workflow?.administrative_review?.status)}</span>
-      </p>
-      {workflow?.administrative_review?.status === 'returned' && workflow.administrative_review.reason && (
-        <p className="text-[12px] text-amber-800">إداري — {workflow.administrative_review.reason}</p>
-      )}
-      <p className="text-[12px] text-text-dark">
         الحالة: <span className="font-bold">{workflow ? workflowStatusLabel(workflow.status) : '—'}</span>
       </p>
     </div>

@@ -192,7 +192,6 @@ export default function TeachingAssignmentQueue({ office }) {
         <div className="flex flex-col items-start gap-1 min-w-[110px]">
           <span className="text-[12px] font-bold text-text-dark">{requestStatusLabel(row.status)}</span>
           <ReviewBadge label="العلمية" status={row.scientific_review?.status} />
-          <ReviewBadge label="الإدارية" status={row.administrative_review?.status} />
         </div>
       ),
     },
@@ -221,8 +220,8 @@ export default function TeachingAssignmentQueue({ office }) {
           <h2 className="text-[20px] font-black text-text-dark mb-[3px]">تكليفات المدرسين</h2>
           <p className="text-[12.5px] text-text-light">
             {authority === 'administrative'
-              ? 'مراجعة إدارية لطلبات تكليف المدرسين. الموافقة العلمية مستقلة؛ لا يصبح التكليف نافذًا إلا بموافقة المكتبين.'
-              : 'مراجعة علمية لطلبات تكليف المدرسين. الموافقة الإدارية مستقلة؛ لا يصبح التكليف نافذًا إلا بموافقة المكتبين.'}
+              ? 'للاطلاع فقط: تكليفات المدرسين تُعتمد من النائب العلمي وحده، ولم تعد تحتاج موافقة إدارية.'
+              : 'مراجعة علمية لطلبات تكليف المدرسين. موافقتك وحدها تجعل التكليف نافذًا.'}
           </p>
         </div>
         <span className="text-[12.5px] text-text-light">{loading ? '' : `${meta.total} طلب`}</span>

@@ -27,6 +27,13 @@ class OfferingInstructorCoverageException extends Exception
         return new self($message, ['offering' => [$message]], 409, self::INCOMPLETE, $coverage);
     }
 
+    public static function teacherNotProposed(array $coverage): self
+    {
+        $message = 'اختر مدرسًا لكل مكوّن تدريسي (نظري/عملي) قبل إرسال الطرح للاعتماد العلمي.';
+
+        return new self($message, ['offering' => [$message]], 409, self::INCOMPLETE, $coverage);
+    }
+
     public static function componentsUndefined(array $coverage = []): self
     {
         $message = 'لا يمكن فتح المادة لأن مكونات التدريس للمقرر غير محددة.';

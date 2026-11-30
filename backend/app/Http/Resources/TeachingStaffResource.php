@@ -15,6 +15,7 @@ class TeachingStaffResource extends JsonResource
         return [
             'faculty_member_id' => $this->faculty_member_id,
             'academic_rank' => $this->academic_rank,
+            'contract_type' => \App\Models\FacultyMember::supportsContractType() ? $this->contract_type : null,
             'specialization' => $this->specialization,
             'office_location' => $this->office_location,
             'is_active' => $this->is_active,

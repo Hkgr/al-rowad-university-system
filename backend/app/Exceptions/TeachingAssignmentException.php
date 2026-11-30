@@ -22,6 +22,8 @@ class TeachingAssignmentException extends Exception
 
     public const SAME_REVIEWER_FORBIDDEN = 'teaching_assignment_same_reviewer_forbidden';
 
+    public const ADMINISTRATIVE_REVIEW_RETIRED = 'teaching_assignment_administrative_review_retired';
+
     public const RETURN_REASON_REQUIRED = 'return_reason_required';
 
     public const MATERIAL_CHANGE_REQUIRES_NEW_CYCLE = 'material_change_requires_new_cycle';
@@ -117,6 +119,13 @@ class TeachingAssignmentException extends Exception
         $message = 'ليست لديك صلاحية المراجعة الإدارية.';
 
         return new self($message, ['teaching_assignment' => [$message]], 403, self::ADMINISTRATIVE_REVIEW_FORBIDDEN);
+    }
+
+    public static function administrativeReviewRetired(): self
+    {
+        $message = 'لم تعد تكليفات المدرسين تحتاج موافقة النائب الإداري؛ يكفي اعتماد النائب العلمي.';
+
+        return new self($message, ['teaching_assignment' => [$message]], 409, self::ADMINISTRATIVE_REVIEW_RETIRED);
     }
 
     public static function sameReviewerForbidden(): self

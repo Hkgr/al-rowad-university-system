@@ -887,13 +887,18 @@ class DeanRegistrationOfferingService
 
     private function offeringPayload(CourseOffering $offering, ?array $schedule = null): array
     {
+        $coverage = $this->coverage->describe($offering);
+
         return [
             'course_offering_id' => $offering->course_offering_id,
             'status' => $offering->status,
             'capacity' => $offering->capacity,
             'available_seats' => $offering->available_seats,
             'registered_students_count' => (int) ($offering->registered_students_count ?? 0),
-            'instructor_coverage' => $this->coverage->describe($offering),
+            'instructor_coverage' => $coverage,
+            // Roles whose teacher is proposed and waits for the scientific VP;
+            // with them the dean can already send the offering for approval.
+            'pending_assignment_roles' => $this->coverage->pendingRoles($offering, $coverage),
             'exceptional_opening_request' => $this->exceptionWorkflow->cardSummary(
                 $offering->relationLoaded('currentExceptionRequest')
                     ? $offering->currentExceptionRequest

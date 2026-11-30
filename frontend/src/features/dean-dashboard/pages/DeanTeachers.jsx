@@ -7,7 +7,9 @@ import { hasPermission, PERMISSIONS } from '../../auth/auth'
 import { apiRequest } from '../../../services/apiClient'
 import {
   ASSIGNMENT_TYPE_OPTIONS,
+  CONTRACT_TYPE_OPTIONS,
   academicRankLabel,
+  contractTypeLabel,
   displayValue,
   fullTeacherName,
   matchesAssignmentType,
@@ -74,6 +76,7 @@ export default function DeanTeachers() {
   const [revealedPhones, setRevealedPhones] = useState(new Set())
   const [search, setSearch] = useState('')
   const [filterRank, setFilterRank] = useState('')
+  const [filterContract, setFilterContract] = useState('')
   const [filterAssignment, setFilterAssignment] = useState('')
   const [filterSpecialization, setFilterSpecialization] = useState('')
   const [page, setPage] = useState(1)
@@ -120,6 +123,8 @@ export default function DeanTeachers() {
 
     return allTeachers.filter(teacher => {
       if (filterRank && String(teacher.academic_rank ?? '') !== filterRank) return false
+      if (filterContract === 'unset' && teacher.contract_type) return false
+      if (filterContract && filterContract !== 'unset' && teacher.contract_type !== filterContract) return false
       if (filterAssignment && !matchesAssignmentType(teacher, filterAssignment)) return false
       if (filterSpecialization && String(teacher.specialization ?? '') !== filterSpecialization) return false
 
@@ -141,7 +146,7 @@ export default function DeanTeachers() {
 
       return true
     })
-  }, [allTeachers, filterAssignment, filterRank, filterSpecialization, search])
+  }, [allTeachers, filterAssignment, filterContract, filterRank, filterSpecialization, search])
 
   const totalPages = Math.max(1, Math.ceil(filteredTeachers.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -149,7 +154,7 @@ export default function DeanTeachers() {
     (safePage - 1) * PAGE_SIZE,
     safePage * PAGE_SIZE,
   )
-  const hasFilters = Boolean(search || filterRank || filterAssignment || filterSpecialization)
+  const hasFilters = Boolean(search || filterRank || filterContract || filterAssignment || filterSpecialization)
 
   const collegeName = useMemo(() => {
     const names = [...new Set(
@@ -199,6 +204,7 @@ export default function DeanTeachers() {
   function clearFilters() {
     setSearch('')
     setFilterRank('')
+    setFilterContract('')
     setFilterAssignment('')
     setFilterSpecialization('')
     setPage(1)
@@ -264,6 +270,17 @@ export default function DeanTeachers() {
             </span>
           )
       },
+    },
+    {
+      key: 'contract_type',
+      header: 'نوع التعاقد',
+      align: 'center',
+      dir: 'rtl',
+      render: teacher => (
+        teacher.contract_type
+          ? <span className="inline-block px-2.5 py-[3px] bg-slate-500/8 rounded-full text-[11.5px] font-semibold text-slate-600 whitespace-nowrap">{contractTypeLabel(teacher.contract_type)}</span>
+          : <span className="text-[11px] text-text-light">غير محدد</span>
+      ),
     },
     {
       key: 'specialization',
@@ -402,6 +419,14 @@ export default function DeanTeachers() {
             options: rankOptions,
           },
           {
+            key: 'contract',
+            value: filterContract,
+            onChange: value => updateFilter(setFilterContract, value),
+            placeholder: 'كل أنواع التعاقد',
+            minWidth: 150,
+            options: [...CONTRACT_TYPE_OPTIONS, { value: 'unset', label: 'غير محدد' }],
+          },
+          {
             key: 'assignment',
             value: filterAssignment,
             onChange: value => updateFilter(setFilterAssignment, value),
@@ -436,7 +461,7 @@ export default function DeanTeachers() {
         rows={error ? [] : pageTeachers}
         rowKey={teacher => teacher.faculty_member_id}
         loading={loading}
-        animationKey={`${search}-${filterRank}-${filterAssignment}-${filterSpecialization}-${safePage}`}
+        animationKey={`${search}-${filterRank}-${filterContract}-${filterAssignment}-${filterSpecialization}-${safePage}`}
         emptyIcon={FaChalkboardTeacher}
         emptyTitle={
           error
