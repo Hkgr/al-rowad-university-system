@@ -390,6 +390,9 @@ final class MinistryPortalTest extends TestCase
         $this->assertSame(['CRS1'], array_column($s['official_results'], 'course_code'), 'CRS2 was approved then returned; it is hidden');
         $this->assertSame('ناجح', $s['official_results'][0]['result']);
         $this->assertCount(1, $s['terms'], 'non-finalized term hidden');
+        $this->assertSame(2.75, $s['terms'][0]['term_gpa'], 'Current canonical points replace the stale 3.1 snapshot in reads.');
+        $this->assertSame(2.75, $s['terms'][0]['cumulative_gpa']);
+        $this->assertSame(3.1, (float) DB::table('student_academic_terms')->where('student_id', 1)->where('semester_id', 1)->value('term_gpa'), 'The original snapshot remains immutable.');
         $this->assertNull($s['graduation'], 'superseded decision is not a graduation');
 
         $four = $this->getJson(self::API.'/students/4')->json('data');

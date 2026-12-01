@@ -187,6 +187,13 @@ final class IncompleteMariaDbAcceptance
         DB::table('student_course_registrations')->where('student_course_registration_id', 2031)->update(['registration_status_id' => 1]);
         DB::table('student_course_results')->where('student_course_registration_id', 2031)->update(['result_status_id' => 1, 'theoretical_total' => 35, 'practical_total' => 30, 'final_mark' => 65]);
         \check($grades->calculateCgpa($student)['cgpa'] === 2.25, 'Best eligible passing retake was not selected.');
+        $term = $grades->calculateGpa($student, 1, 1);
+        \check($term['gpa'] === 2.25 && $term['total_included_credit_hours'] === 3 && $term['included_courses_count'] === 1, 'Same-term repeat was counted twice.');
+        $transcript = $grades->getTranscript($student);
+        \check($transcript['summary']['total_passed_credit_hours'] === 3 && $transcript['summary']['failed_courses_count'] === 0, 'Historical failure still influenced current subject totals.');
+        \check(count($transcript['terms'][0]['courses']) === 1 && count($transcript['terms'][0]['attempt_history']) === 1, 'Retake history was lost or counted twice.');
+        \check($grades->getGpaOverview($student)['years'][0]['year_gpa'] === 2.25, 'Annual average did not use the same policy.');
+        echo "TRANSCRIPT_POLICY | PASS | same-term weighted best attempt; annual parity; unique earned hours; retained failed history\n";
         echo "CALCULATIONS | PASS | B+F/Z=1.50; missing/high Z marks; I/W exclusion; withdrawal visibility; eligible repeats\n";
     }
 }

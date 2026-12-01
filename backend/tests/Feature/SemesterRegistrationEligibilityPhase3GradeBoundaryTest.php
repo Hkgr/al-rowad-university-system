@@ -54,7 +54,8 @@ class SemesterRegistrationEligibilityPhase3GradeBoundaryTest extends TestCase
 
         $metrics = app(GradeService::class)->officialCumulativeMetrics(Student::query()->findOrFail(1));
 
-        self::assertSame(4.0, $metrics['cumulative_gpa']);
+        // The approved transcript band for 90 is A- / 3.50.
+        self::assertSame(3.5, $metrics['cumulative_gpa']);
         self::assertSame('highest_attempt_only', $metrics['repeated_courses_handling']);
         self::assertSame([1], collect($metrics['official_completed_courses'])->pluck('course_id')->all());
     }

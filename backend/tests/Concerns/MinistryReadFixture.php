@@ -57,7 +57,8 @@ trait MinistryReadFixture
         Schema::create('result_statuses', function (Blueprint $t) { $t->integer('result_status_id')->primary(); $t->string('status_code'); });
         Schema::create('approval_statuses', function (Blueprint $t) { $t->integer('approval_status_id')->primary(); $t->string('status_code'); });
         Schema::create('student_course_registrations', function (Blueprint $t) { $t->integer('student_course_registration_id')->primary(); $t->integer('student_id'); $t->integer('course_offering_id'); $t->integer('registration_status_id'); $t->string('notes')->nullable(); });
-        Schema::create('student_course_results', function (Blueprint $t) { $t->increments('student_course_result_id'); $t->integer('student_course_registration_id'); $t->decimal('final_mark', 5, 2); $t->integer('result_status_id'); });
+        Schema::create('student_course_results', function (Blueprint $t) { $t->increments('student_course_result_id'); $t->integer('student_course_registration_id'); $t->decimal('final_mark', 5, 2); $t->decimal('theoretical_total', 5, 2)->nullable(); $t->decimal('practical_total', 5, 2)->nullable(); $t->boolean('is_deprived')->default(false); $t->integer('result_status_id'); });
+        Schema::create('grade_components', function (Blueprint $t) { $t->increments('grade_component_id'); $t->integer('course_offering_id'); $t->string('component_type'); $t->boolean('is_required'); $t->decimal('max_mark', 5, 2); });
         Schema::create('grade_approvals', function (Blueprint $t) { $t->integer('grade_approval_id')->primary(); $t->integer('course_offering_id'); $t->integer('approval_status_id'); $t->text('approval_notes')->nullable(); });
         Schema::create('student_academic_terms', function (Blueprint $t) { $t->increments('student_academic_term_id'); $t->integer('student_id'); $t->integer('academic_year_id'); $t->integer('semester_id'); $t->decimal('term_gpa', 4, 2)->nullable(); $t->decimal('cumulative_gpa', 4, 2)->nullable(); $t->integer('attempted_hours'); $t->integer('earned_hours'); $t->boolean('is_finalized'); });
         Schema::create('student_graduation_decisions', function (Blueprint $t) { $t->increments('student_graduation_decision_id'); $t->integer('student_id'); $t->string('status'); $t->decimal('cumulative_gpa_snapshot', 4, 2)->nullable(); $t->integer('earned_hours_snapshot')->default(0); $t->text('review_notes')->nullable(); $t->dateTime('approved_at')->nullable(); $t->dateTime('materialized_at')->nullable(); $t->dateTime('superseded_at')->nullable(); });
@@ -179,7 +180,7 @@ trait MinistryReadFixture
         foreach ([[1, 1, 1, 4, 75, 1], [2, 3, 1, 4, 40, 2], [3, 7, 1, 4, 80, 1], [4, 1, 2, 4, 90, 1], [5, 4, 3, 1, 55, 2], [6, 4, 4, 4, 80, 1], [7, 5, 4, 4, 0, 3], [8, 6, 4, 2, 70, 1], [9, 2, 5, 1, null, null]] as [$r, $s, $o, $st, $mark, $res]) {
             DB::table('student_course_registrations')->insert(['student_course_registration_id' => $r, 'student_id' => $s, 'course_offering_id' => $o, 'registration_status_id' => $st, 'notes' => 'ملاحظة داخلية']);
             if ($mark !== null) {
-                DB::table('student_course_results')->insert(['student_course_registration_id' => $r, 'final_mark' => $mark, 'result_status_id' => $res]);
+                DB::table('student_course_results')->insert(['student_course_registration_id' => $r, 'final_mark' => $mark, 'theoretical_total' => $mark * 0.6, 'practical_total' => $mark * 0.4, 'is_deprived' => $res === 3, 'result_status_id' => $res]);
             }
         }
         DB::table('student_academic_terms')->insert([

@@ -164,8 +164,7 @@ class AcademicTermSnapshotService
 
     private function present(StudentAcademicTerm $term): array
     {
-        $current = \App\Support\IncompleteOutcomeGuard::ready()
-            ? $this->grades->officialTermMetrics(Student::findOrFail($term->student_id), (int) $term->academic_year_id, (int) $term->semester_id) : null;
+        $current = $this->grades->officialTermMetrics(Student::withTrashed()->findOrFail($term->student_id), (int) $term->academic_year_id, (int) $term->semester_id);
         return [
             'current_metrics' => $current,
             'snapshot_is_historical' => $term->isFinalized(),
@@ -174,11 +173,11 @@ class AcademicTermSnapshotService
             'academic_year_id' => $term->academic_year_id,
             'semester_id' => $term->semester_id,
             'academic_level_id' => $term->academic_level_id,
-            'term_gpa' => $term->term_gpa !== null ? (float) $term->term_gpa : null,
-            'cumulative_gpa' => $term->cumulative_gpa !== null ? (float) $term->cumulative_gpa : null,
-            'total_registered_hours' => (int) $term->total_registered_hours,
-            'attempted_hours' => $term->attempted_hours === null ? null : (int) $term->attempted_hours,
-            'earned_hours' => $term->earned_hours === null ? null : (int) $term->earned_hours,
+            'term_gpa' => $current['term_gpa'],
+            'cumulative_gpa' => $current['cumulative_gpa'],
+            'total_registered_hours' => $current['total_registered_hours'],
+            'attempted_hours' => $current['attempted_hours'],
+            'earned_hours' => $current['earned_hours'],
             'is_finalized' => (bool) $term->is_finalized,
             'finalized_at' => $term->finalized_at,
             'finalized_by_user_id' => $term->finalized_by_user_id,

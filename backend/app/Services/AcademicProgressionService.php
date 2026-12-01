@@ -467,24 +467,14 @@ class AcademicProgressionService
      * Latest official semester comes from GradeService chronology, not from
      * whichever StudentAcademicTerm row happens to exist.
      *
-     * A finalized snapshot is authoritative only for that exact
-     * student/year/semester identity. An earlier finalized term must never
-     * override a later semester that has official academic activity.
+     * Stored term rows are historical evidence. Current progression uses the
+     * same current calculation as the transcript, even without the I schema.
      */
     private function officialTermGpa(Student $student, int $academicYearId): ?float
     {
         $semesterId = $this->grades->latestOfficialSemesterIdForYear($student, $academicYearId);
         if ($semesterId === null) {
             return null;
-        }
-
-        $term = $student->studentAcademicTerms()
-            ->where('academic_year_id', $academicYearId)
-            ->where('semester_id', $semesterId)
-            ->first();
-
-        if ($term !== null && $term->isFinalized() && !\App\Support\IncompleteOutcomeGuard::installed()) {
-            return $term->term_gpa !== null ? (float) $term->term_gpa : null;
         }
 
         return $this->grades->officialTermMetrics($student, $academicYearId, $semesterId)['term_gpa'];
