@@ -2,6 +2,8 @@
 
 namespace App\Services\Ministry;
 
+use App\Models\Student;
+use App\Services\GradeService;
 use App\Support\MinistryLabels;
 use Illuminate\Support\Facades\DB;
 
@@ -13,6 +15,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class MinistryStudentService
 {
+    public function __construct(private readonly GradeService $grades) {}
+
     public function list(array $f): array
     {
         $perPage = max(1, min(100, (int) ($f['per_page'] ?? 25)));
@@ -63,7 +67,11 @@ final class MinistryStudentService
             ->join('semesters as sm', 'sm.semester_id', '=', 't.semester_id')
             ->where('t.student_id', $studentId)->where('t.is_finalized', 1)
             ->orderBy('y.start_date')->orderBy('sm.semester_order')
-            ->get(['y.year_name', 'sm.semester_code', 'sm.semester_name', 't.term_gpa', 't.cumulative_gpa', 't.attempted_hours', 't.earned_hours']);
+            ->get(['t.academic_year_id', 't.semester_id', 'y.year_name', 'sm.semester_code', 'sm.semester_name']);
+        $student = Student::findOrFail($studentId);
+        $termMetrics = $terms->mapWithKeys(fn ($term): array => [
+            $term->academic_year_id.'-'.$term->semester_id => $this->grades->officialTermMetrics($student, (int) $term->academic_year_id, (int) $term->semester_id),
+        ]);
 
         $results = MinistryQueries::officialResults()
             ->join('courses as crs', 'crs.course_id', '=', 'co.course_id')
@@ -96,10 +104,10 @@ final class MinistryStudentService
                 : ['label' => $r->plan_state === 'legacy' ? 'الخطة الدراسية السابقة لنظام النسخ (غير مرقّمة)' : null, 'version_number' => null, 'status' => null],
             'terms' => $terms->map(fn ($t) => [
                 'term' => $t->year_name.' — '.MinistryLabels::semester($t->semester_code, $t->semester_name),
-                'term_gpa' => $t->term_gpa !== null ? (float) $t->term_gpa : null,
-                'cumulative_gpa' => $t->cumulative_gpa !== null ? (float) $t->cumulative_gpa : null,
-                'attempted_hours' => (int) $t->attempted_hours,
-                'earned_hours' => (int) $t->earned_hours,
+                'term_gpa' => $termMetrics[$t->academic_year_id.'-'.$t->semester_id]['term_gpa'],
+                'cumulative_gpa' => $termMetrics[$t->academic_year_id.'-'.$t->semester_id]['cumulative_gpa'],
+                'attempted_hours' => $termMetrics[$t->academic_year_id.'-'.$t->semester_id]['attempted_hours'],
+                'earned_hours' => $termMetrics[$t->academic_year_id.'-'.$t->semester_id]['earned_hours'],
             ])->values(),
             'official_results' => $results->map(fn ($x) => [
                 'course_id' => (int) $x->course_id,

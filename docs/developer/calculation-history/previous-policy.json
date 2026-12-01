@@ -1,0 +1,56 @@
+{
+  "contract": "developer-only.previous-transcript-policy.v1",
+  "base_commit": "0bf30c1593aa115e5613879853a3ffcab48a7cf6",
+  "runtime_imports_allowed": false,
+  "sources": [
+    {
+      "path": "backend/app/Services/GradeService.php",
+      "sha256": "864db933dd398660f8f3ac5825bead7cfcbfac87d48859115b235f4e36e193fd"
+    },
+    {
+      "path": "backend/app/Services/AcademicProgressionService.php",
+      "sha256": "b4930f16d3cda3a1377ca7d057f1547a2e83af57682e93e987a1d26dd296a66b"
+    },
+    {
+      "path": "backend/app/Services/AcademicTermSnapshotService.php",
+      "sha256": "a960c9d1780ba65ef504b93b8a9edcb5c4a0d04ecd7f82caa12924126b04f163"
+    },
+    {
+      "path": "backend/app/Services/Ministry/MinistryStudentService.php",
+      "sha256": "cec2208d14786230af00a5c1377df9ed32900d9c320701de9d93d8c7aca7d4fb"
+    },
+    {
+      "path": "backend/app/Http/Resources/StudentAcademicTermResource.php",
+      "sha256": "603710ed9732942e2a961cd3522e31c2e7312af62f991de4719c354a1eb7a93c"
+    },
+    {
+      "path": "backend/app/Services/ExecutiveReportQueryService.php",
+      "sha256": "339c48ab7bb541b543c42b0e6ca14078325c25f44593373c8ff5300899f8b08d"
+    }
+  ],
+  "examples": [
+    {
+      "synthetic_case": "same course, same semester, 3 hours each, marks 50 and 64",
+      "previous_period_gpa": 1.75,
+      "current_period_gpa": 2.0,
+      "previous_passed_hours": 6,
+      "current_passed_hours": 3,
+      "historical_attempt_count_unchanged": 2
+    },
+    {
+      "synthetic_case": "same course, later actual semester, marks 50 and 64",
+      "previous_final_cgpa": 2.0,
+      "current_final_cgpa": 2.0,
+      "actual_term_gpas_preserved": [
+        1.5,
+        2.0
+      ]
+    },
+    {
+      "synthetic_case": "stored finalized term GPA 0.25 without the I schema, current approved mark 64",
+      "previous_progression_fallback": 0.25,
+      "current_progression_gpa": 2.0,
+      "stored_snapshot_unchanged": 0.25
+    }
+  ]
+}

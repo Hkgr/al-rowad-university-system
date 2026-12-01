@@ -20,6 +20,7 @@ use App\Models\StudentCourseResult;
 use App\Models\StudentGradeComponent;
 use App\Support\CourseRequirementClassification;
 use App\Support\OfficialGradeScale;
+use App\Support\TranscriptGpaPolicy;
 use App\Support\IncompleteOutcomeGuard;
 use App\Support\SupplementaryExamTargetGuard;
 use Illuminate\Database\Eloquent\Builder;
@@ -430,7 +431,9 @@ class GradeService
                 $first = $termRegistrations->first();
                 $year = $first?->courseOffering?->academicYear;
                 $semester = $first?->courseOffering?->semester;
-                $courses = $termRegistrations
+                $selected = $this->selectBestAttempts($termRegistrations);
+                $selectedIds = $selected->map->getKey()->all();
+                $courses = $selected
                     ->sortBy(fn (StudentCourseRegistration $registration) => \App\Support\HistoricalCourseCode::fields($registration)['course_code'] ?? '')
                     ->map(fn (StudentCourseRegistration $registration) => $this->formatTranscriptCourse($registration))
                     ->values();
@@ -445,6 +448,9 @@ class GradeService
                     'withdrawal_status' => $termStates->get($key, collect())->isNotEmpty() && $termStates[$key]->every(fn ($r) => $r->status_code === 'withdrawn') ? 'full_withdrawal' : 'not_full_withdrawal',
                     'counts_towards_maximum_study_duration' => true,
                     'courses' => $courses->all(),
+                    'attempt_history' => $termRegistrations
+                        ->reject(fn (StudentCourseRegistration $registration): bool => in_array($registration->getKey(), $selectedIds, true))
+                        ->map(fn (StudentCourseRegistration $registration): array => $this->formatTranscriptCourse($registration))->values()->all(),
                     '_sort_start' => $year?->start_date?->format('Y-m-d') ?? '9999-99-99',
                     '_sort_order' => (int) ($semester?->semester_order ?? 9999),
                 ];
@@ -622,7 +628,8 @@ class GradeService
             'summary' => [
                 'cgpa' => $cgpaEvaluation['gpa'],
                 'total_included_credit_hours' => $cgpaEvaluation['included_credit_hours'],
-                'approved_courses_count' => $registrations->count(),
+                'approved_courses_count' => $this->selectBestAttempts($registrations)->count(),
+                'historical_attempts_count' => $registrations->count(),
                 'completed_terms_count' => $termPoints->count(),
                 'highest_term_gpa' => is_array($highest) ? $highest['term_gpa'] : null,
                 'lowest_term_gpa' => is_array($lowest) ? $lowest['term_gpa'] : null,
@@ -996,22 +1003,21 @@ class GradeService
         \App\Support\HistoricalCourseCode::attach($registrations);
         $included = [];
         $excluded = [];
-        $totalWeightedPoints = 0.0;
-        $totalCreditHours = 0;
-
-        foreach ($registrations as $registration) {
-            $evaluation = $this->evaluateGpaCourse($registration);
+        $selected = $this->transcriptEvaluations($registrations);
+        foreach ($selected as $attempt) {
+            $evaluation = $attempt['evaluation'];
 
             if ($evaluation['included']) {
                 $included[] = $evaluation['course'];
-                $totalWeightedPoints += $evaluation['grade_points'] * $evaluation['credit_hours'];
-                $totalCreditHours += $evaluation['credit_hours'];
             } else {
                 $excluded[] = $evaluation['course'];
             }
         }
 
-        $gpa = $totalCreditHours > 0 ? round($totalWeightedPoints / $totalCreditHours, 2) : null;
+        $summary = TranscriptGpaPolicy::summarize($selected);
+        $totalCreditHours = $summary['included_credit_hours'];
+        $totalWeightedPoints = $summary['total_grade_points'];
+        $gpa = $summary['gpa'];
 
         $academicYear = null;
         $semester = null;
@@ -1150,33 +1156,16 @@ class GradeService
 
     private function selectBestAttempts(Collection $registrations): Collection
     {
+        return $this->transcriptEvaluations($registrations)
+            ->map(fn (array $attempt): StudentCourseRegistration => $attempt['registration']);
+    }
+
+    private function transcriptEvaluations(Collection $registrations): Collection
+    {
         \App\Support\ApplicableCourseCredits::attach($registrations);
         \App\Support\HistoricalCourseCode::attach($registrations);
-        return $registrations
-            ->groupBy(fn (StudentCourseRegistration $registration) => $registration->courseOffering?->course_id)
-            ->map(function (Collection $attempts) {
-                $evaluated = $attempts->map(function (StudentCourseRegistration $registration) {
-                    $evaluation = $this->evaluateGpaCourse($registration);
 
-                    return [
-                        'registration' => $registration,
-                        'included' => $evaluation['included'],
-                        'grade_points' => $evaluation['grade_points'],
-                        'final_mark' => $registration->studentCourseResult?->final_mark ?? 0,
-                    ];
-                });
-
-                $included = $evaluated->where('included', true);
-
-                if ($included->isEmpty()) {
-                    return $attempts->sortByDesc(fn (StudentCourseRegistration $registration) => $registration->student_course_registration_id)->first();
-                }
-
-                return $included
-                    ->sortByDesc(fn (array $item) => [$item['grade_points'], $item['final_mark']])
-                    ->first()['registration'];
-            })
-            ->values();
+        return TranscriptGpaPolicy::select($registrations, fn (StudentCourseRegistration $registration): array => $this->evaluateGpaCourse($registration));
     }
 
     /** Reuse the canonical official repeat selector, including F/Z and later unresolved W/I. */
@@ -1249,6 +1238,7 @@ class GradeService
      */
     public function officialTermMetrics(Student $student, int $academicYearId, int $semesterId): array
     {
+        if ($this->historicalReadFence()) return app(AcademicCatalogTransaction::class)->snapshot(fn () => $this->officialTermMetrics($student, $academicYearId, $semesterId));
         $all = $this->loadOfficialVisibleAttempts($student);
         $term = $all->filter(function (StudentCourseRegistration $registration) use ($academicYearId, $semesterId): bool {
             $offering = $registration->courseOffering;
@@ -1274,9 +1264,9 @@ class GradeService
             $hours = (int) (\App\Support\ApplicableCourseCredits::hours($registration) ?? 0);
             if ($registration->registrationStatus?->status_code === 'withdrawn') continue;
             $attemptedHours += $hours;
-            if ($this->isOfficiallyPassedAttempt($registration)) {
-                $earnedHours += $hours;
-            }
+        }
+        foreach ($this->selectBestAttempts($term) as $registration) {
+            if ($this->isOfficiallyPassedAttempt($registration)) $earnedHours += (int) (\App\Support\ApplicableCourseCredits::hours($registration) ?? 0);
         }
 
         return [
@@ -1337,7 +1327,7 @@ class GradeService
         $failed = [];
         $failedCourseIds = [];
 
-        foreach ($all as $registration) {
+        foreach ($this->selectBestAttempts($all) as $registration) {
             $course = $registration->courseOffering?->course;
             $courseId = $course?->course_id === null ? null : (int) $course->course_id;
             $statusCode = $this->resolveEffectiveResultStatusCode($registration);
@@ -1637,27 +1627,7 @@ class GradeService
 
     private function summarizeGpaCollection(Collection $registrations): array
     {
-        \App\Support\HistoricalCourseCode::attach($registrations);
-        $totalWeightedPoints = 0.0;
-        $totalCreditHours = 0;
-        $includedCoursesCount = 0;
-
-        foreach ($registrations as $registration) {
-            $evaluation = $this->evaluateGpaCourse($registration);
-            if (! $evaluation['included']) {
-                continue;
-            }
-
-            $totalWeightedPoints += $evaluation['grade_points'] * $evaluation['credit_hours'];
-            $totalCreditHours += $evaluation['credit_hours'];
-            $includedCoursesCount++;
-        }
-
-        return [
-            'gpa' => $totalCreditHours > 0 ? round($totalWeightedPoints / $totalCreditHours, 2) : null,
-            'included_credit_hours' => $totalCreditHours,
-            'included_courses_count' => $includedCoursesCount,
-        ];
+        return TranscriptGpaPolicy::summarize($this->transcriptEvaluations($registrations));
     }
 
     private function officialTranscriptSummary(Collection $registrations, ?float $cgpa): array
@@ -1675,7 +1645,13 @@ class GradeService
             $statusCode = $this->resolveEffectiveResultStatusCode($registration);
             $historyHours += $hours;
             if ($statusCode === 'withdrawn') continue;
-            if ($statusCode !== 'withdrawn') $attemptedHours += $hours;
+            $attemptedHours += $hours;
+        }
+
+        $selected = $this->selectBestAttempts($registrations);
+        foreach ($selected as $registration) {
+            $hours = (int) (\App\Support\ApplicableCourseCredits::hours($registration) ?? 0);
+            $statusCode = $this->resolveEffectiveResultStatusCode($registration);
             $isDeprived = (bool) ($registration->studentCourseResult?->is_deprived || $statusCode === 'deprived');
 
             if ($isDeprived) {
@@ -1693,7 +1669,8 @@ class GradeService
         }
 
         return [
-            'approved_courses_count' => $registrations->count(),
+            'approved_courses_count' => $selected->count(),
+            'historical_attempts_count' => $registrations->count(),
             'passed_courses_count' => $passed,
             'failed_courses_count' => $failed,
             'deprived_courses_count' => $deprived,
@@ -2058,8 +2035,9 @@ class GradeService
         \App\Support\HistoricalCourseCode::attach($registrations);
         $rows = [];
 
-        foreach ($registrations as $registration) {
-            $evaluation = $this->evaluateGpaCourse($registration);
+        foreach ($this->transcriptEvaluations($registrations) as $attempt) {
+            $registration = $attempt['registration'];
+            $evaluation = $attempt['evaluation'];
             if (! $evaluation['included']) {
                 continue;
             }

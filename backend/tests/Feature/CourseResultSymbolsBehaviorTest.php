@@ -511,7 +511,7 @@ class CourseResultSymbolsBehaviorTest extends TestCase
         $before=[]; foreach(['student_academic_terms','student_progression_decisions','student_progression_events','student_graduation_decisions','student_graduation_events'] as $table)$before[$table]=DB::table($table)->get()->toArray();
         $this->resolve($case,[['grade_component_id'=>1,'mark'=>50],['grade_component_id'=>2,'mark'=>30]])->assertOk();
         DB::table('roles')->where('role_id',1)->update(['role_code'=>'super_admin']); Sanctum::actingAs(User::findOrFail(1));
-        $this->getJson('/api/v1/academic-records/students/1/terms')->assertOk()->assertJsonPath('data.terms.0.term_gpa',null)
+        $this->getJson('/api/v1/academic-records/students/1/terms')->assertOk()->assertJsonPath('data.terms.0.term_gpa',3)
             ->assertJsonPath('data.terms.0.snapshot_is_historical',true)->assertJsonPath('data.terms.0.current_metrics.earned_hours',3)
             ->assertJsonPath('data.terms.0.current_metrics.term_gpa',3);
         $this->getJson('/api/v1/academic-progression/students/1/evaluate?academic_year_id=1')->assertOk()->assertJsonPath('data.term_gpa',3)->assertJsonPath('data.earned_hours',3);

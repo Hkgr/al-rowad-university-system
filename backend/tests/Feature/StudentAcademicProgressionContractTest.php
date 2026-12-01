@@ -149,19 +149,14 @@ class StudentAcademicProgressionContractTest extends TestCase
         self::assertStringNotContainsString('DB::transaction', $finish);
         $termGpa = self::extractMethod($progression, 'officialTermGpa');
         self::assertStringContainsString('latestOfficialSemesterIdForYear(', $termGpa);
-        self::assertStringContainsString('isFinalized()', $termGpa);
+        self::assertStringNotContainsString('isFinalized()', $termGpa);
         self::assertStringContainsString('officialTermMetrics(', $termGpa);
         self::assertStringNotContainsString("orderByDesc('semester_id')", $termGpa);
         self::assertStringNotContainsString('getGpaOverview(', $termGpa);
         self::assertTrue(
-            strpos($termGpa, 'latestOfficialSemesterIdForYear(') < strpos($termGpa, "where('semester_id', \$semesterId)")
+            strpos($termGpa, 'latestOfficialSemesterIdForYear(') < strpos($termGpa, 'officialTermMetrics(')
         );
-        self::assertTrue(
-            strpos($termGpa, 'isFinalized()') < strpos($termGpa, '$term->term_gpa')
-        );
-        self::assertTrue(
-            strpos($termGpa, '$term->term_gpa') < strpos($termGpa, 'officialTermMetrics(')
-        );
+        self::assertStringNotContainsString('$term->term_gpa', $termGpa);
 
         $graduation = self::source('app/Services/GraduationDecisionService.php');
         self::assertStringContainsString(
@@ -334,13 +329,12 @@ class StudentAcademicProgressionContractTest extends TestCase
         self::assertStringNotContainsString('academicResultsNotFinal()', $recalculate);
     }
 
-    public function test_ac10_43_and_44_progression_term_gpa_uses_finalized_snapshot_only(): void
+    public function test_ac10_43_and_44_progression_uses_current_policy_without_rewriting_finalized_snapshots(): void
     {
         $termGpa = self::extractMethod(self::source('app/Services/AcademicProgressionService.php'), 'officialTermGpa');
-        self::assertStringContainsString('$term !== null && $term->isFinalized()', $termGpa);
+        self::assertStringNotContainsString('isFinalized()', $termGpa);
         self::assertStringContainsString('officialTermMetrics(', $termGpa);
-        self::assertGreaterThanOrEqual(1, substr_count($termGpa, '$term->term_gpa'));
-        self::assertTrue(strpos($termGpa, 'isFinalized()') < strpos($termGpa, '$term->term_gpa'));
+        self::assertStringNotContainsString('$term->term_gpa', $termGpa);
 
         $build = self::extractMethod(self::source('app/Services/AcademicProgressionService.php'), 'buildEvidence');
         self::assertStringContainsString('officialTermGpa(', $build);
@@ -365,17 +359,10 @@ class StudentAcademicProgressionContractTest extends TestCase
         self::assertStringNotContainsString("orderByDesc('semester_id')", $latest);
 
         $termGpa = self::extractMethod(self::source('app/Services/AcademicProgressionService.php'), 'officialTermGpa');
-        self::assertTrue(
-            strpos($termGpa, 'latestOfficialSemesterIdForYear(') < strpos($termGpa, 'studentAcademicTerms(')
-        );
-        self::assertStringContainsString("where('academic_year_id', \$academicYearId)", $termGpa);
-        self::assertStringContainsString("where('semester_id', \$semesterId)", $termGpa);
+        self::assertStringNotContainsString('studentAcademicTerms(', $termGpa);
         self::assertStringNotContainsString("orderByDesc('semester_id')", $termGpa);
         self::assertTrue(
-            strpos($termGpa, "where('semester_id', \$semesterId)") < strpos($termGpa, 'isFinalized()')
-        );
-        self::assertTrue(
-            strpos($termGpa, 'isFinalized()') < strpos($termGpa, 'officialTermMetrics($student, $academicYearId, $semesterId)')
+            strpos($termGpa, 'latestOfficialSemesterIdForYear(') < strpos($termGpa, 'officialTermMetrics($student, $academicYearId, $semesterId)')
         );
     }
 
