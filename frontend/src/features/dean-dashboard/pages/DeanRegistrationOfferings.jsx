@@ -312,7 +312,6 @@ function CourseCard({
         <div className="mt-2 rounded-[10px] border border-primary/15 bg-primary/[0.04] px-3 py-2 text-[12px] text-text-dark space-y-1">
           <p className="font-bold">طلب الفتح الاستثنائي: {requestStatusLabel(exceptionStatus)}</p>
           <p>علمي: {reviewStatusLabel(exceptionRequest.scientific_review?.status)}</p>
-          <p>إداري: {reviewStatusLabel(exceptionRequest.administrative_review?.status)}</p>
         </div>
       )}
 
@@ -1945,7 +1944,7 @@ export default function DeanRegistrationOfferings() {
           <div className="space-y-3 text-[13px] text-text-dark">
             {[
               ['تُرسل إلى النائب العلمي', sendPlan.submit.map(item => ({ row: item }))],
-              ['تُرسل كطلب فتح استثنائي للنائبين العلمي والإداري (إجبارية بلا مدرس)', sendPlan.exception.map(item => ({ row: item }))],
+              ['تُرسل كطلب فتح استثنائي للنائب العلمي (إجبارية بلا مدرس)', sendPlan.exception.map(item => ({ row: item }))],
               ['لن تُرسل الآن', sendPlan.skipped],
             ].filter(([, items]) => items.length > 0).map(([title, items]) => (
               <div key={title}>

@@ -19,7 +19,7 @@ export const ROW_GROUPS = Object.freeze([
   { key: 'teachers', label: 'ينقصها مدرس' },
   { key: 'ready', label: 'جاهزة للإرسال' },
   { key: 'returned', label: 'معادة للتعديل' },
-  { key: 'review', label: 'عند النواب' },
+  { key: 'review', label: 'عند النائب العلمي' },
   { key: 'open', label: 'مفتوحة' },
 ])
 
@@ -78,8 +78,8 @@ export function offeringRowState(row, semesterCode, minimum = null) {
       key: 'exception-review',
       group: 'review',
       tone: 'sky',
-      label: 'فتح استثنائي عند النائبين',
-      hint: 'تُفتح المادة بعد موافقة النائب العلمي والنائب الإداري معًا.',
+      label: 'فتح استثنائي عند النائب العلمي',
+      hint: 'تُفتح المادة بعد موافقة النائب العلمي.',
       action: 'view',
     }
   }
@@ -138,7 +138,7 @@ export function offeringRowState(row, semesterCode, minimum = null) {
       hint: returnedException
         ? (exception.reason ? `السبب: ${exception.reason}` : 'كلّف مدرسًا، أو أعد إرسال طلب الفتح الاستثنائي من التفاصيل.')
         : mandatory
-          ? 'إن أرسلتها بلا مدرس تُرسل كطلب فتح استثنائي للنائبين.'
+          ? 'إن أرسلتها بلا مدرس تُرسل كطلب فتح استثنائي للنائب العلمي.'
           : 'لن تُرسل حتى تكلّف لها مدرسًا.',
       action: 'assign',
     }
