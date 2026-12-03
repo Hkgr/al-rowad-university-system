@@ -26,12 +26,81 @@ This interpretation uses source contract v2. Keep the previously prepared v1
 artifact unchanged; it does not acquire the new period policy retroactively.
 A new source preparation and later live review are required for the new intent.
 
-Before a destructive writer can be implemented, the remaining scope decision is
-which old experimental source path is retired. General historical examination,
-   correction, Incomplete, audit and receipt-reconstruction services must not be
-   deleted merely because an earlier private spreadsheet preparation is superseded.
+The user explicitly clarified that **all marks currently in the university
+database are experimental**. This includes existing result rows and student
+component marks, irrespective of source, year, student activity or archive state.
+The 2025–2026 exclusion applies to incoming source observations, not to the
+inventory of old experimental marks. Unknown source years stay held; they do not
+become permission to reuse an old mark.
 
-These are functional scope decisions, not permission to connect to production.
+This is not a request to delete general historical examination, correction,
+Incomplete, audit or receipt-reconstruction services. Their contracts and issued
+artifacts remain intact. Related registration and approval records require a
+specific dependency/reset review, rather than blanket deletion of academic
+tables. Student profiles, accounts, payroll and university email remain outside
+the replacement scope. The clarification does not authorize a production
+connection or execution from this workspace.
+
+## Approved FIE221 subject separation
+
+The user explicitly confirmed that these are **two separate courses**:
+
+- DBMater row 30: FIE221, معادلات تفاضلية, three credits, computer/AI programme.
+- DBMater row 85: FIE221, تحليل رياضي (4), three credits, software programme.
+
+The separate decision profile transcript-identities.2026-12-03.v2 records exact
+workbook/worksheet/row references and original row hashes. It distinguishes the
+two subjects without changing source cells, the source bundle or older profiles.
+Changed or missing approved references remain explicit blockers.
+
+This decision does not permit a global FIE221 substitution, automatic reuse of
+one origin for both subjects, or copying prerequisites from the colliding origin.
+The user subsequently approved **CEAI-DE221** as the separate differential-
+equations target code. The original source FIE221 code remains unchanged in both
+source references. The analysis target remains FIE221; no existing origin is
+renamed or repurposed.
+
+The offline target projection reports a new-origin requirement when CEAI-DE221
+is absent. An existing code with a different subject, credits or activity is
+blocked; a reused origin also needs the correct programme/college and explicit
+current plan membership. Historical memberships are not selected as a fallback.
+No arbitrary suffix, origin ID, contact hours or inherited prerequisites are
+invented. The differential-equations row explicitly has no prerequisite; the
+analysis row retains its own source FIE211 reference. Existing origin identity,
+programme context, uniqueness and live state must be verified again before a
+write. Snapshot matches are not live authorization.
+
+Marks must be mapped separately using their actual evidence. The selected file
+has eight dated FIE221 observations labelled تحليل (4), with a generic information
+engineering faculty label. Their eight matched students are all in software in
+the supplied snapshot. The curriculum decision alone does not turn them into
+differential-equation marks on the basis of a shared code. No grade row or
+prerequisite has been remapped by this checkpoint.
+
+## Inventory of the old marks
+
+    php artisan transcript-replacement:inventory \
+      --source="<private>/transcript-source-new.json" \
+      --source-hash="<actual-source-bundle-file-sha256>" \
+      --snapshot="<private>/local-snapshot.sql" \
+      --snapshot-hash="<reviewed-snapshot-sha256>" \
+      --output="<private>/experimental-marks-inventory-new.json"
+
+This reads the SQL file as data, never executes/imports it and never connects to
+the database. It fingerprints every current result and component-mark row,
+separately inventories registrations, approvals and mark audit records, and
+records the preserved context. Incoming year filters never narrow the old-mark
+inventory. Existing lifecycle or append-only historical evidence is reported
+explicitly for separate review. All declared projection lists are required.
+The SQL reader's empty table lists do not prove that the runtime schema is
+installed or compatible: runtime_schema_validated is explicitly false.
+
+The output is labelled LOCAL_SQL_SNAPSHOT_NOT_LIVE_REVIEW and
+INVENTORIED_NOT_APPLY_AUTHORIZATION. A snapshot inventory is neither a live
+authorization/revision check nor a backup/restore test or a deletion command.
+It does not settle unresolved source identities, missing years, programme
+requirements or the publication/assignment review. The writer is not implemented
+yet, and no existing grade has been deleted or adopted by these commands.
 
 ## Private preparation
 
@@ -121,3 +190,49 @@ readiness. Those require the settled scope and subsequent isolated database test
   unchanged. PHP peak allocation was 117,440,512 bytes (112 MiB).
 - PHP syntax, changed-file Pint and git diff --check passed. No database writes,
   deletion, result adoption or production operation was executed.
+
+### Executed current-mark scope inventory
+
+- The user's clarification is recorded separately as authority
+  all-current-database-marks-are-experimental.2026-12-03.v1. It does not modify
+  earlier source bundles, hashes or receipt contracts.
+- The existing v2 source bundle and supplied local SQL snapshot were read with
+  fingerprint checks before and after the operation. Neither file was modified.
+- The snapshot contains 7,911 result rows and 3,590 student component-mark rows.
+  All of them are inventoried, including zero and NULL; no old source/year filter
+  is applied.
+- Related inventory: 7,925 registrations, 421 offering approvals, five part
+  approvals, four mark-audit records and eight part-approval events.
+- The five explicitly protected lifecycle/historical evidence tables have zero
+  parsed rows in this snapshot. This is not a live check or schema validation,
+  and does not settle source/course matching, dependencies or apply readiness.
+- The real-file inventory completed in approximately 3.8 seconds with PHP peak
+  allocation 528,482,304 bytes (504 MiB), under a 1,536 MiB CLI limit. The supplied
+  SQL was parsed as data only, not imported into any database.
+- Combined focused tests: 13 passed, 107 assertions. These include the real
+  command with persisted synthetic source/SQL artifacts, rejected fingerprints,
+  refusal to overwrite outputs, unchanged inputs, all-year/archived mark scope,
+  protected-history reporting, and content-sensitive per-row hashes.
+- This is preparation and inventory evidence. A destructive writer, live review,
+  transaction rollback/replay, MariaDB races, backup restoration, curriculum
+  publication, assignment and final transcript checks are **not implemented or
+  verified by this checkpoint**. No real mark was imported or deleted.
+
+### Executed identity-decision update
+
+- Combined source/inventory/decision regressions: 18 passed, 152 assertions.
+  The new checks distinguish the two approved subjects, retain the exact source
+  evidence after JSON serialization, reject changed/missing/duplicate decision
+  references, and reject target collisions, changed credits, a wrong owner,
+  missing current membership or a historical/wrong-programme plan context.
+- The fresh private inventory (a new filename; earlier files unchanged) records
+  CEAI-DE221 as NEW_ORIGIN_REQUIRED and the software FIE221 as matching existing
+  course ID 464 and current membership in the supplied snapshot. It does not
+  create that new origin or certify a live target.
+- The fresh inventory completed in approximately 4.5 seconds, with unchanged
+  504 MiB peak PHP allocation and unchanged old-mark counts. The source v2 bundle
+  and SQL fingerprints still match.
+- Changed-file Pint, PHP syntax, Composer validation and git diff --check passed.
+  No new dependency, SQL package, migration or frontend change was added.
+- No production connection, academic deletion, mark import, curriculum
+  publication, assignment or live-state verification occurred.
