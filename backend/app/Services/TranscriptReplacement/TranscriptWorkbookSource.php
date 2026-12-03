@@ -7,7 +7,7 @@ use App\Services\StudentCompletion\CompletionData;
 /** Fixed, offline source selection. Does not calculate cells, connect to a DB or authorize replacement. */
 final class TranscriptWorkbookSource
 {
-    public const CONTRACT = 'transcript-workbook-replacement.source.v1';
+    public const CONTRACT = 'transcript-workbook-replacement.source.v2';
 
     public const MARKS_SHEET = 'OutcomeofMater';
 
@@ -41,7 +41,8 @@ final class TranscriptWorkbookSource
             $planIncomplete = [];
             $contextRows = [];
             $counts = ['observations' => 0, 'selected' => 0, 'excluded_2025_2026' => 0, 'unresolved_year' => 0,
-                'unsupported_year' => 0, 'missing_student_number' => 0, 'missing_course_code' => 0];
+                'unsupported_year' => 0, 'missing_student_number' => 0, 'missing_course_code' => 0,
+                'invalid_ordinal_term' => 0];
             $headersSeen = false;
             foreach ($this->rows($zip, $sheets[self::MARKS_SHEET], $strings) as $row => $cells) {
                 if ($row === 1) {
@@ -75,12 +76,19 @@ final class TranscriptWorkbookSource
                 $record['student_number'] = $this->identifier($cells['H']['value'] ?? null);
                 $record['course_code'] = $this->identifier($cells['E']['value'] ?? null);
                 $record['advisory_term'] = $cells['D']['value'] ?? null;
-                $record['actual_semester'] = null;
+                $period = TranscriptStudyPeriod::fromOrdinal($record['advisory_term']);
+                $record['study_period'] = $period;
+                $record['actual_semester'] = $period['semester_in_study_year'] ?? null;
+                $record['calendar_year_source'] = 'OutcomeofMater.R';
                 $record['coursework'] = $cells['J']['value'] ?? null;
                 $record['examination'] = $cells['K']['value'] ?? null;
                 $record['total'] = $cells['L']['value'] ?? null;
                 $record['display_outcome'] = $cells['M']['value'] ?? null;
                 $record['blockers'] = [];
+                if ($period === null) {
+                    $record['blockers'][] = 'ordinal_study_term_invalid';
+                    $counts['invalid_ordinal_term']++;
+                }
                 if ($record['student_number'] === '') {
                     $record['blockers'][] = 'student_number_missing';
                     $counts['missing_student_number']++;
@@ -90,7 +98,7 @@ final class TranscriptWorkbookSource
                     $counts['missing_course_code']++;
                 }
                 // A missing component/zero/aggregate is preserved, never recalculated or invented here.
-                // The advisory term is deliberately not relabelled as an actual exam/registration period.
+                // The approved ordinal rule supplies the within-year semester. Calendar year remains R.
                 $marks[] = $record;
                 $counts['selected']++;
             }
@@ -118,6 +126,8 @@ final class TranscriptWorkbookSource
                 } elseif ($this->text($cells, 'D') === '' || $this->text($cells, 'E') === '' || $this->text($cells, 'F') === '') {
                     $planIncomplete[] = $record + ['reason' => 'incomplete_curriculum_row'];
                 } else {
+                    $record['study_period'] = TranscriptStudyPeriod::fromOrdinal($cells['C']['value'] ?? null);
+                    $record['blockers'] = $record['study_period'] === null ? ['ordinal_study_term_invalid'] : [];
                     $planRows[] = $record;
                 }
             }
@@ -131,7 +141,10 @@ final class TranscriptWorkbookSource
                 'marks_sheet' => self::MARKS_SHEET, 'curriculum_sheet' => self::PLAN_SHEET],
                 'policy' => ['included_years' => ['2023-2024', '2024-2025'], 'excluded_years' => ['2025-2026'],
                     'unknown_years' => 'held', 'alternate_marks_sheet' => 'not_read_no_fallback',
-                    'actual_period_mapping' => 'not_authorized_by_preparation', 'source_totals' => 'L_cached_no_recalculation',
+                    'student_record_periods' => TranscriptStudyPeriod::POLICY,
+                    'semesters_per_study_year' => 2,
+                    'calendar_year' => 'source_R_preserved_not_derived_from_ordinal_or_cohort',
+                    'source_totals' => 'L_cached_no_recalculation',
                     'previous_explicit_academic_decisions' => 'preserved_not_replaced_by_a_source_label'],
                 'counts' => $counts + ['curriculum_rows' => count($planRows), 'incomplete_curriculum_rows' => count($planIncomplete),
                     'curriculum_context_rows' => count($contextRows)],

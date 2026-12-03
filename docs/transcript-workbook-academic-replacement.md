@@ -13,11 +13,21 @@ connection, actor lookup, mutation endpoint, deletion, result adoption, approval
 or publication. Its output explicitly says PREPARED_NOT_APPLY_AUTHORIZATION.
 It must not be presented as a completed academic import or a reviewed reset.
 
-Before a destructive writer can be implemented, the operator must settle:
+The approved student-record rule is explicit: terms 1/2 belong to study year 1,
+3/4 to study year 2, 5/6 to study year 3, 7/8 to study year 4, and so on. The
+within-year semester is first for odd ordinals and second for even ordinals.
+This is recorded as policy student-record.two-semesters-per-study-year.2026-12-03.v1.
+The calendar academic year remains the value in OutcomeofMater.R. It is not
+silently moved forward by the study-year ordinal or inferred from the student's
+number/cohort. Unknown source years remain held, and the 2025–2026 exclusion is
+applied before period derivation or any later attempt selection.
 
-1. Whether an explicitly approved odd/even advisory-term conversion is allowed,
-   or actual examination/registration periods must remain independently proven.
-2. Which old experimental source path is retired. General historical examination,
+This interpretation uses source contract v2. Keep the previously prepared v1
+artifact unchanged; it does not acquire the new period policy retroactively.
+A new source preparation and later live review are required for the new intent.
+
+Before a destructive writer can be implemented, the remaining scope decision is
+which old experimental source path is retired. General historical examination,
    correction, Incomplete, audit and receipt-reconstruction services must not be
    deleted merely because an earlier private spreadsheet preparation is superseded.
 
@@ -52,8 +62,10 @@ The reader:
 - Preserves complete curriculum rows, incomplete rows and context-only rows
   separately. It does not create a course for a blank row, fill credit hours or
   recalculate a graduation budget.
-- Keeps advisory terms explicitly labelled and actual_semester NULL. Preparation
-  does not invent an actual exam period.
+- Keeps the original advisory ordinal, derives study_year and the within-year
+  semester using the explicit rule above, and records the policy source. Invalid
+  ordinals remain blocked. It does not invent an exam date or a missing calendar
+  year. Curriculum rows use the same ordinal-to-study-year mapping.
 - Preserves earlier explicit academic decisions for later reconciliation. A
   filename, source code collision or a cached spreadsheet total is not authority
   to rewrite a used origin or fixed plan.
@@ -76,7 +88,7 @@ This preparation coverage does not establish destructive-reset safety, concurren
 curriculum publication, student assignment, official grade adoption or production
 readiness. Those require the settled scope and subsequent isolated database tests.
 
-### Executed checkpoint, 2026-12-03
+### Executed v1 checkpoint, 2026-12-03
 
 - Runtime: PHP 8.4.14. Dependency lock matches develop; no dependency versions,
   composer.json or composer.lock were changed.
@@ -98,3 +110,14 @@ readiness. Those require the settled scope and subsequent isolated database test
   record, source artifact, historical receipt or general command was deleted.
 - Reset/apply, live scope/revision checks, MariaDB races and post-replacement
   academic verification remain unexecuted because the writer is not implemented.
+
+### Executed ordinal-period update
+
+- Focused Laravel tests: 9 passed, 74 assertions, including terms 1–10, rejected
+  ordinals, retained calendar years, zero/missing marks and the exclusion policy.
+- All 6,506 selected real-source observations were independently checked against
+  the two-semesters-per-study-year rule. No invalid source ordinal was found.
+- A new private v2 source bundle was prepared; the v1 file and its hash stayed
+  unchanged. PHP peak allocation was 117,440,512 bytes (112 MiB).
+- PHP syntax, changed-file Pint and git diff --check passed. No database writes,
+  deletion, result adoption or production operation was executed.

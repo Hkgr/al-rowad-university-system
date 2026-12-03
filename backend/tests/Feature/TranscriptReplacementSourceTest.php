@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\StudentCompletion\CompletionData;
+use App\Services\TranscriptReplacement\TranscriptStudyPeriod;
 use App\Services\TranscriptReplacement\TranscriptWorkbookSource;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Event;
@@ -45,7 +46,7 @@ final class TranscriptReplacementSourceTest extends TestCase
         $this->assertSame($hash, hash_file('sha256', $path));
     }
 
-    public function test_zero_missing_cache_and_advisory_period_are_preserved_without_calculation(): void
+    public function test_zero_missing_cache_and_approved_period_are_preserved_without_mark_calculation(): void
     {
         $path = $this->directory.'/source.xlsm';
         $hash = TranscriptReplacementFixture::write($path);
@@ -53,10 +54,35 @@ final class TranscriptReplacementSourceTest extends TestCase
         $this->assertSame('0', $result['marks'][0]['total']);
         $this->assertNull($result['marks'][1]['total']);
         $this->assertSame('THIS_MUST_NOT_BE_EXECUTED()', $result['marks'][1]['cells']['L']['formula']);
-        $this->assertNull($result['marks'][0]['actual_semester']);
+        $this->assertSame(1, $result['marks'][0]['actual_semester']);
+        $this->assertSame(1, $result['marks'][0]['study_period']['study_year']);
         $this->assertSame('1', $result['marks'][0]['advisory_term']);
         $this->assertFalse($result['formulas_calculated']);
         $this->assertFalse($result['vba_executed']);
+    }
+
+    public function test_each_pair_belongs_to_one_student_study_year_without_shifting_the_source_calendar_year(): void
+    {
+        foreach (range(1, 10) as $term) {
+            $period = TranscriptStudyPeriod::fromOrdinal((string) $term);
+            $this->assertSame(intdiv($term - 1, 2) + 1, $period['study_year']);
+            $this->assertSame(($term % 2) === 1 ? 1 : 2, $period['semester_in_study_year']);
+        }
+        $this->assertSame(2, TranscriptStudyPeriod::fromOrdinal('٤')['study_year']);
+        foreach (['', '0', '-1', '1.5', '3x', null, false] as $invalid) {
+            $this->assertNull(TranscriptStudyPeriod::fromOrdinal($invalid));
+        }
+        $path = $this->directory.'/periods.xlsm';
+        $hash = TranscriptReplacementFixture::write($path, [2 => ['D' => '3'], 3 => ['D' => '4'], 7 => ['D' => '0']]);
+        $r = (new TranscriptWorkbookSource)->prepare($path, $hash);
+        $this->assertSame(2, $r['marks'][0]['study_period']['study_year']);
+        $this->assertSame(1, $r['marks'][0]['actual_semester']);
+        $this->assertSame('2023-2024', $r['marks'][0]['year']);
+        $this->assertSame(2, $r['marks'][1]['actual_semester']);
+        $this->assertSame('2024-2025', $r['marks'][1]['year']);
+        $this->assertContains('ordinal_study_term_invalid', $r['marks'][2]['blockers']);
+        $this->assertSame(1, $r['counts']['invalid_ordinal_term']);
+        $this->assertSame('transcript-workbook-replacement.source.v2', $r['contract']);
     }
 
     public function test_unknown_year_is_not_filled_from_cohort_and_identity_gaps_remain_blocked(): void
