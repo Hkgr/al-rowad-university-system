@@ -17,6 +17,36 @@ final class TranscriptWorkbookSource
 
     private const MAX_ROWS = 100000;
 
+    /** Share the bounded cached-cell decoder without changing issued v2 artifacts. */
+    public function consumeSelectedSheets(string $path, string $expectedHash, array $selected, callable $consume): array
+    {
+        if ($selected === [] || count($selected) !== count(array_unique($selected))) {
+            throw new \InvalidArgumentException('Selected workbook sheets must be explicit and unique.');
+        }
+        $this->fingerprint($path, $expectedHash);
+        $zip = new \ZipArchive;
+        if ($zip->open($path) !== true) {
+            throw new \InvalidArgumentException('Cannot open the selected academic workbook.');
+        }
+        try {
+            $strings = $this->sharedStrings($zip);
+            $paths = $this->sheetPaths($zip, $selected);
+            $sheets = [];
+            foreach ($selected as $name) {
+                if (! isset($paths[$name])) {
+                    throw new \InvalidArgumentException('Required source sheet missing: '.$name);
+                }
+                $sheets[$name] = $this->rows($zip, $paths[$name], $strings);
+            }
+            $result = $consume($sheets);
+            $this->fingerprint($path, $expectedHash);
+
+            return $result;
+        } finally {
+            $zip->close();
+        }
+    }
+
     public function prepare(string $path, string $expectedHash): array
     {
         $this->fingerprint($path, $expectedHash);
@@ -215,7 +245,7 @@ final class TranscriptWorkbookSource
         return $strings;
     }
 
-    private function sheetPaths(\ZipArchive $zip): array
+    private function sheetPaths(\ZipArchive $zip, array $selected = [self::MARKS_SHEET, self::PLAN_SHEET]): array
     {
         $rels = [];
         $paths = [];
@@ -231,7 +261,7 @@ final class TranscriptWorkbookSource
         }
         foreach ($this->xml($this->entry($zip, 'xl/workbook.xml'))->sheets->sheet as $sheet) {
             $name = (string) $sheet['name'];
-            if (! in_array($name, [self::MARKS_SHEET, self::PLAN_SHEET], true)) {
+            if (! in_array($name, $selected, true)) {
                 continue;
             }
             $id = (string) $sheet->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];

@@ -143,7 +143,7 @@ final class TranscriptReplacementSourceTest extends TestCase
         $path = $this->directory.'/source.xlsm';
         $hash = TranscriptReplacementFixture::write($path);
         $output = $this->directory.'/prepared.json';
-        $options = ['--workbook' => $path, '--workbook-hash' => $hash, '--output' => $output];
+        $options = ['--workbook' => $path, '--workbook-hash' => $hash, '--output' => $output, '--profile' => 'transcript-v2'];
         $this->artisan('transcript-replacement:prepare', $options)->assertExitCode(0);
         $saved = file_get_contents($output);
         $r = json_decode($saved, true, flags: JSON_THROW_ON_ERROR);

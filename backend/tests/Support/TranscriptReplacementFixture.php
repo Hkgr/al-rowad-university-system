@@ -31,6 +31,45 @@ final class TranscriptReplacementFixture
         if (! $omitPrimary) {
             $sheets['OutcomeofMater'] = $rows;
         }
+
+        return self::writeSheets($path, $sheets);
+    }
+
+    public static function writeShared(string $path, array $replace = [], bool $omitPrimary = false, array $planReplace = []): string
+    {
+        $headers = ['B' => 'العام الدراسي', 'D' => 'الكلية', 'E' => 'رقم الفصل', 'F' => 'رمز المقرر',
+            'G' => 'الساعات المعتمدة', 'H' => 'المادة', 'I' => 'الرقم الجامعي', 'K' => 'درجة اعمال(1)',
+            'L' => 'امتحان نهائي', 'M' => 'تكميلي (1)', 'N' => 'تكميلي (2)', 'O' => 'تكميلي (3)', 'P' => 'تكميلي (4)',
+            'Q' => 'اعلى علامة', 'R' => 'المجموع', 'S' => 'النتيجة'];
+        $rows = [1 => $headers];
+        foreach ([2 => '2024/2023', 3 => '2026/2025', 4 => '2025/2024', 5 => '', 6 => '2025/2025'] as $row => $year) {
+            $rows[$row] = ['B' => $year, 'D' => 'Synthetic College', 'E' => '3', 'F' => 'C1', 'G' => '2', 'H' => 'Synthetic Course',
+                'I' => 'R24000001', 'J' => 'Synthetic Student', 'K' => '0', 'L' => '0', 'M' => '11', 'N' => '22', 'O' => null, 'P' => '0',
+                'Q' => '22', 'R' => '22', 'S' => 'راسب'];
+        }
+        $rows[3]['R'] = '50';
+        foreach ($replace as $row => $values) {
+            $rows[$row] = array_replace($rows[$row] ?? [], $values);
+        }
+        $plans = [1 => ['A' => 'الكلية', 'B' => 'الفصل', 'C' => 'رمز المقرر', 'D' => 'اسم المقرر',
+            'E' => 'رمز المتطلب', 'F' => 'القسم', 'G' => 'عدد الساعات'],
+            2 => ['A' => 'Synthetic College', 'B' => '3', 'C' => 'C1', 'D' => 'Synthetic Course', 'G' => '3'],
+            3 => ['A' => 'Synthetic College', 'B' => '4', 'C' => 'C2', 'D' => 'Incomplete Course'],
+        ];
+        foreach ($planReplace as $row => $values) {
+            $plans[$row] = array_replace($plans[$row] ?? [], $values);
+        }
+        $sheets = ['قاعدة_البيانات' => [1 => $headers, 2 => ['I' => 'WRONG_SOURCE', 'J' => 'Wrong', 'R' => '100']],
+            'الخطة_الدرسية' => $plans];
+        if (! $omitPrimary) {
+            $sheets['قاعدة_البيانات (2)'] = $rows;
+        }
+
+        return self::writeSheets($path, $sheets);
+    }
+
+    private static function writeSheets(string $path, array $sheets): string
+    {
         $z = new \ZipArchive;
         if ($z->open($path, \ZipArchive::CREATE | \ZipArchive::EXCL) !== true) {
             throw new \RuntimeException('Cannot create private synthetic workbook.');

@@ -4,10 +4,13 @@ namespace Tests\Feature;
 
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
+use App\Services\TranscriptReplacement\SharedExamIdentityDecisions;
+use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\TranscriptReplacementInventory;
 use App\Services\TranscriptReplacement\TranscriptWorkbookSource;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Event;
+use Tests\Support\TranscriptReplacementFixture;
 use Tests\TestCase;
 
 final class TranscriptReplacementInventoryTest extends TestCase
@@ -69,6 +72,29 @@ final class TranscriptReplacementInventoryTest extends TestCase
             'student_course_incomplete_cases' => [], 'student_course_incomplete_events' => [],
             'historical_exam_work_items' => [], 'historical_exam_outcomes' => [], 'registration_credit_evidence' => [],
         ];
+    }
+
+    public function test_current_source_keeps_all_years_and_does_not_inherit_the_old_identity_profile(): void
+    {
+        $path = $this->directory.'/shared.xlsm';
+        $hash = TranscriptReplacementFixture::writeShared($path);
+        $bundle = (new SharedExamWorkbookSource(new TranscriptWorkbookSource))->prepare($path, $hash);
+        $r = (new TranscriptReplacementInventory)->build($bundle, $this->state(), str_repeat('a', 64));
+        $this->assertSame([], $r['scope']['incoming_excluded_years']);
+        $this->assertSame(2, $r['experimental_marks']['student_course_results']['rows']);
+        $this->assertSame(SharedExamIdentityDecisions::PROFILE, $r['academic_identity_decisions']['profile']);
+        $this->assertSame([], $r['academic_identity_decisions']['decisions']);
+        $this->assertContains(['code' => 'new_source_catalogue_identity_review_required'], $r['blockers']);
+        $this->assertFalse($r['apply_authorized']);
+    }
+
+    public function test_current_credit_authority_cannot_be_replaced_with_observed_mark_row_hours(): void
+    {
+        $bundle = ['contract' => SharedExamWorkbookSource::CONTRACT, 'authority' => SharedExamWorkbookSource::AUTHORITY,
+            'source' => ['marks_sheet' => SharedExamWorkbookSource::MARKS_SHEET, 'curriculum_sheet' => SharedExamWorkbookSource::PLAN_SHEET],
+            'policy' => ['excluded_years' => [], 'credits' => 'marks.G']];
+        $this->expectException(\InvalidArgumentException::class);
+        (new TranscriptReplacementInventory)->build($bundle, $this->state(), str_repeat('a', 64));
     }
 
     public function test_all_current_marks_include_excluded_years_archived_students_zero_and_missing_values(): void

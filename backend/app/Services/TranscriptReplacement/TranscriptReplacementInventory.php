@@ -37,9 +37,15 @@ final class TranscriptReplacementInventory
 
     public function build(array $bundle, array $state, string $snapshotHash): array
     {
-        if (($bundle['contract'] ?? null) !== TranscriptWorkbookSource::CONTRACT
-            || ($bundle['policy']['excluded_years'] ?? null) !== ['2025-2026']
-            || ! preg_match('/^[a-f0-9]{64}$/D', $snapshotHash)) {
+        $legacy = ($bundle['contract'] ?? null) === TranscriptWorkbookSource::CONTRACT
+            && ($bundle['policy']['excluded_years'] ?? null) === ['2025-2026'];
+        $current = ($bundle['contract'] ?? null) === SharedExamWorkbookSource::CONTRACT
+            && ($bundle['authority'] ?? null) === SharedExamWorkbookSource::AUTHORITY
+            && ($bundle['source']['marks_sheet'] ?? null) === SharedExamWorkbookSource::MARKS_SHEET
+            && ($bundle['source']['curriculum_sheet'] ?? null) === SharedExamWorkbookSource::PLAN_SHEET
+            && ($bundle['policy']['credits'] ?? null) === 'الخطة_الدرسية.G_only_no_mark_credit_fallback'
+            && ($bundle['policy']['excluded_years'] ?? null) === [];
+        if ((! $legacy && ! $current) || ! preg_match('/^[a-f0-9]{64}$/D', $snapshotHash)) {
             throw new \InvalidArgumentException('A recognized source bundle and snapshot fingerprint are required.');
         }
         $required = [...array_keys(self::MARKS), ...array_keys(self::RELATED), ...self::PROTECTED,
@@ -73,7 +79,11 @@ final class TranscriptReplacementInventory
             'student_academic_plan_assignments'] as $table) {
             $preserved[$table] = ['rows' => count($state[$table]), 'content_hash' => CompletionData::hash($state[$table])];
         }
-        $decisions = (new TranscriptIdentityDecisions)->review($bundle, $state);
+        $decisions = $legacy ? (new TranscriptIdentityDecisions)->review($bundle, $state)
+            : (new SharedExamIdentityDecisions)->review($bundle, $state);
+        if ($current) {
+            $blockers[] = ['code' => 'new_source_catalogue_identity_review_required'];
+        }
         foreach ($decisions['blockers'] as $code) {
             $blockers[] = ['code' => $code];
         }

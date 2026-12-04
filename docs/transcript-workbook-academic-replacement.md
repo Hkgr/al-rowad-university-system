@@ -1,6 +1,20 @@
 # Transcript-workbook academic replacement
 
-## Current implementation boundary
+## Current authority (2026-12-04)
+
+The user now approved **الخطة_الدرسية** for course/credit authority and
+**قاعدة_البيانات (2)** for all examination observations, including 2025–2026,
+in the shared examination workbook. The default preparation profile is now
+`shared-exam-plan-v3`. See [the current catalogue guide](shared-workbook-catalogue.md)
+for the separate audited catalogue correction, manual protection package,
+latest identity decisions, measurements and remaining import boundaries.
+
+The source-v2 sections below are a historical implementation record, not the
+current source selection. Old bundles/reviews/receipts and source-v2 behavior
+remain unchanged. Explicit `--profile=transcript-v2` is required to reproduce
+them; they do not inherit decisions from the newly selected workbook.
+
+## Earlier preparation checkpoint (source v2)
 
 The selected source is the transcript workbook's **OutcomeofMater** marks and
 **DBMater** curriculum. The copy named OutcomeofMater (2), the other workbook's
@@ -107,6 +121,7 @@ yet, and no existing grade has been deleted or adopted by these commands.
 Run from backend with an existing private output directory outside the checkout:
 
     php artisan transcript-replacement:prepare \
+      --profile=transcript-v2 \
       --workbook="<private>/selected-transcript.xlsm" \
       --workbook-hash="<reviewed-actual-sha256>" \
       --output="<private>/transcript-source-new.json"
