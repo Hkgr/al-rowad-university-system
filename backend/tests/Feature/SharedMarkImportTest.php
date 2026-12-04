@@ -1,0 +1,372 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Exceptions\AcademicCatalogException;
+use App\Exceptions\GradeException;
+use App\Models\Course;
+use App\Models\Student;
+use App\Models\StudentCourseRegistration;
+use App\Models\User;
+use App\Services\CourseOfferingContextService;
+use App\Services\GradeService;
+use App\Services\HistoricalExams\HistoricalExamWorkService;
+use App\Services\StudentCompletion\CompletionData;
+use App\Services\StudentCompletion\CompletionFiles;
+use App\Services\TranscriptReplacement\ExperimentalMarkReset;
+use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkImport;
+use App\Services\TranscriptReplacement\SharedMarkPublication;
+use App\Support\HistoricalExamSchema;
+use App\Support\HistoricalOutcomeGuard;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\SyntheticApprovedExamSources;
+use Tests\Support\TranscriptReplacementFixture;
+
+/** Real canonical services and inherited grading regressions. SQLite is not lock-scheduling evidence. */
+final class SharedMarkImportTest extends HistoricalExamCompletionTest
+{
+    private array $privateFiles = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (! str_starts_with($this->name(), 'test_historical_shared_replacement_')) {
+            return;
+        }
+        DB::table('roles')->where('role_id', 1)->update(['role_code' => 'super_admin']);
+        Schema::table('user_roles', fn (Blueprint $t) => $t->dateTime('assigned_at')->nullable());
+        Schema::table('student_course_results', fn (Blueprint $t) => $t->dateTime('result_announced_at')->nullable());
+        Schema::table('student_course_registrations', function (Blueprint $t) {
+            $t->integer('academic_plan_version_id')->nullable();
+            $t->integer('plan_program_course_id')->nullable();
+        });
+        Schema::table('academic_programs', fn (Blueprint $t) => $t->string('plan_state')->default('legacy'));
+        Schema::table('departments', fn (Blueprint $t) => $t->string('department_code')->default('SOFTWARE'));
+        Schema::table('courses', function (Blueprint $t) {
+            $t->boolean('is_active')->default(true);
+            $t->text('description')->nullable();
+        });
+        Schema::create('academic_plan_control', function (Blueprint $t) {
+            $t->integer('control_id')->primary();
+            $t->integer('schema_version');
+            $t->boolean('is_ready');
+        });
+        DB::table('academic_plan_control')->insert(['control_id' => 1, 'schema_version' => 1, 'is_ready' => 1]);
+        Schema::create('student_academic_plan_assignments', function (Blueprint $t) {
+            $t->increments('student_academic_plan_assignment_id');
+            $t->integer('student_id');
+            $t->integer('academic_program_id');
+            $t->integer('academic_plan_version_id');
+            $t->integer('current_slot');
+        });
+        DB::table('registration_statuses')->insert(['registration_status_id' => 4, 'status_code' => 'completed']);
+        DB::table('approval_statuses')->insert(['approval_status_id' => 2, 'status_code' => 'returned_for_correction', 'is_active' => 1]);
+        DB::table('colleges')->update(['college_code' => 'FIE']);
+        DB::table('courses')->where('course_id', 1)->update(['course_code' => 'BR111', 'course_name' => 'برمجة (1) C++']);
+        DB::table('student_grade_components')->insert(['student_course_registration_id' => 1, 'grade_component_id' => 1, 'mark' => '20.00', 'grade_status' => 'approved']);
+        DB::table('student_course_results')->insert(['student_course_registration_id' => 1, 'final_mark' => '50.00', 'result_status_id' => 1, 'result_announced_at' => '2025-12-01 10:00:00']);
+        DB::table('student_course_registrations')->where('student_course_registration_id', 1)->update(['result_status_id' => 1]);
+        DB::table('grade_approvals')->insert(['course_offering_id' => 1, 'approval_status_id' => 1]);
+        SyntheticApprovedExamSources::schema();
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        foreach ($this->privateFiles as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    private function path(string $suffix): string
+    {
+        $path = sys_get_temp_dir().'/codex-shared-mark-'.Str::uuid().$suffix;
+        $this->privateFiles[] = $path;
+
+        return $path;
+    }
+
+    private function prepared(array $replace = []): array
+    {
+        $workbook = $this->path('.xlsm');
+        $rows = $replace + [
+            2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S1', 'K' => '30', 'Q' => '50', 'R' => '80', 'S' => 'ناجح'],
+            3 => ['D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S1'],
+        ];
+        foreach ($rows as &$row) {
+            if (isset($row['Q']) && ! array_key_exists('L', $row)) {
+                $row += ['L' => $row['Q'], 'M' => null, 'N' => null, 'O' => null, 'P' => null];
+            }
+        }
+        unset($row);
+        $hash = TranscriptReplacementFixture::writeShared($workbook, $rows, false, [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
+        $bundle = app(SharedExamWorkbookSource::class)->prepare($workbook, $hash);
+        $source = $this->path('-source.json');
+        CompletionFiles::write($source, $bundle);
+        $bundle = json_decode(file_get_contents($source), true, flags: JSON_THROW_ON_ERROR);
+        $reset = app(ExperimentalMarkReset::class);
+        $actor = User::findOrFail(1);
+        $resetReview = $reset->preview($actor, CompletionData::hash($bundle));
+        $backup = $this->path('-reset-review.json');
+        CompletionFiles::write($backup, $resetReview);
+        $resetId = (string) Str::uuid();
+        $reset->reset($actor, $resetReview, CompletionData::hash($resetReview), $resetReview['expected_revision'], $resetId, $backup, hash_file('sha256', $backup));
+        $service = app(SharedMarkImport::class);
+        $review = $service->preview($actor, $bundle, $resetId);
+        $path = $this->path('-import-review.json');
+        CompletionFiles::write($path, $review);
+        $review = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $artifacts = [['name' => 'source', 'path' => $source, 'sha256' => hash_file('sha256', $source)],
+            ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)]];
+
+        return [$service, $actor, $bundle, $review, (string) Str::uuid(), $artifacts, $workbook];
+    }
+
+    private function applyPrepared(array $p): array
+    {
+        [$s, $actor, $bundle, $r, $id, $files] = $p;
+
+        return $s->apply($actor, $bundle, $r, CompletionData::hash($r), $r['expected_revision'], $id, $files);
+    }
+
+    public function test_historical_shared_replacement_import_is_separate_pending_approval_keeps_definitions_and_does_not_invent_activities(): void
+    {
+        $p = $this->prepared();
+        [$s, $actor, $bundle, $review, $id] = $p;
+        $this->assertSame(1, $review['proposal']['counts']['selected_contexts']);
+        $definitions = DB::table('grade_components')->get()->toJson();
+        $approvals = DB::table('grade_approvals')->get()->toJson();
+        $saved = $this->applyPrepared($p);
+        $this->assertSame(1, $saved['imported_results']);
+        $this->assertGreaterThan(0, $saved['held_observations']);
+        $this->assertSame('PARTIAL_IMPORTED_PENDING_APPROVAL', $saved['status']);
+        $this->assertSame($definitions, DB::table('grade_components')->get()->toJson());
+        $this->assertSame($approvals, DB::table('grade_approvals')->get()->toJson());
+        $this->assertFalse(DB::table('student_grade_components')->whereNotNull('mark')->exists());
+        $this->assertEquals(80, DB::table('student_course_results')->value('final_mark'));
+        $this->assertNull(DB::table('student_course_results')->value('theoretical_total'));
+        $this->assertNull(DB::table('student_course_results')->value('practical_total'));
+        $this->assertNull(DB::table('student_course_results')->value('result_announced_at'));
+        $this->assertTrue(HistoricalOutcomeGuard::preservesOutcome(StudentCourseRegistration::findOrFail(1)));
+        $this->assertFalse(app(GradeService::class)->isOfficiallyVisibleAttempt(StudentCourseRegistration::with('studentCourseResult', 'courseOffering')->findOrFail(1)));
+        $this->assertSame(0, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['total_included_credit_hours']);
+        $this->assertSame('VERIFIED', $s->verify($actor, $id)['status']);
+        $logs = DB::table('user_activity_logs')->count();
+        DB::table('academic_catalog_control')->increment('revision');
+        $this->assertSame($saved, $this->applyPrepared($p));
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame($saved, $s->status($actor, $id));
+        $detail = app(HistoricalExamWorkService::class)->details($actor, $saved['results'][0]['work_item_id']);
+        $this->assertTrue($detail['adopted']);
+        $this->assertFalse($detail['is_official']);
+    }
+
+    public function test_historical_shared_replacement_source_failure_exception_is_retained_and_ordinary_recalculation_cannot_change_it(): void
+    {
+        $p = $this->prepared([2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S1', 'K' => '30', 'Q' => '50', 'R' => '80', 'S' => 'راسب']]);
+        $this->applyPrepared($p);
+        $this->assertSame(2, DB::table('student_course_results')->value('result_status_id'));
+        DB::table('grade_approvals')->insert(['course_offering_id' => 1, 'approval_status_id' => 1]); // Explicit synthetic ordinary approval; import never does this.
+        $this->assertSame(0.0, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['gpa']);
+        $this->assertSame(3, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['total_included_credit_hours']);
+        $this->expectException(GradeException::class);
+        try {
+            app(GradeService::class)->calculateRegistrationResult(1, 1);
+        } finally {
+            $this->assertEquals(80, DB::table('student_course_results')->value('final_mark'));
+            $this->assertSame(2, DB::table('student_course_results')->value('result_status_id'));
+        }
+    }
+
+    public function test_historical_shared_replacement_source_pass_below_normal_minimum_retains_status_without_inventing_grade_points(): void
+    {
+        $p = $this->prepared([
+            2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S1', 'K' => '20', 'Q' => '20', 'R' => '40', 'S' => 'ناجح'],
+            3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح'],
+        ]);
+        $this->applyPrepared($p);
+        $publisher = app(SharedMarkPublication::class);
+        $r = $publisher->preview($p[1], $p[4]);
+        $publisher->approve($p[1], $r, CompletionData::hash($r), $r['expected_revision'], (string) Str::uuid());
+        $this->assertSame(1, DB::table('student_course_results')->where('student_course_registration_id', 1)->value('result_status_id'));
+        $grade = app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1);
+        $this->assertSame(0.0, $grade['gpa']);
+        $this->assertSame(3, $grade['total_included_credit_hours']);
+        $this->assertSame(3, app(GradeService::class)->getTranscript(Student::findOrFail(1))['summary']['total_passed_credit_hours']);
+    }
+
+    public function test_historical_shared_replacement_new_registration_is_completed_on_closed_historical_offering_and_current_registration_stays(): void
+    {
+        DB::table('academic_years')->insert(['academic_year_id' => 2, 'year_name' => '2024-2025', 'is_current' => false, 'is_active' => true]);
+        $current = (array) DB::table('student_course_registrations')->where('student_course_registration_id', 2)->first();
+        $p = $this->prepared([3 => ['B' => '2024/2025', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
+        $saved = $this->applyPrepared($p);
+        $this->assertGreaterThan(0, $saved['new_historical_registrations']);
+        $this->assertSame($current, (array) DB::table('student_course_registrations')->where('student_course_registration_id', 2)->first());
+        foreach ($saved['results'] as $result) {
+            if (! $result['created_registration']) {
+                continue;
+            }
+            $r = StudentCourseRegistration::with('courseOffering')->findOrFail($result['registration_id']);
+            $this->assertSame(4, $r->registration_status_id);
+            $this->assertSame(now()->toDateString(), $r->registration_date->toDateString());
+            $this->assertSame('closed', $r->courseOffering->status);
+            $this->assertSame(2, $r->courseOffering->academic_year_id);
+        }
+    }
+
+    public function test_historical_shared_replacement_stale_or_failed_write_rolls_back_every_new_result_credit_outcome_and_receipt(): void
+    {
+        $p = $this->prepared();
+        DB::unprepared("CREATE TRIGGER reject_source_credit BEFORE INSERT ON registration_credit_evidence BEGIN SELECT RAISE(ABORT,'synthetic source failure'); END");
+        $logs = DB::table('user_activity_logs')->count();
+        try {
+            $this->applyPrepared($p);
+            $this->fail('Expected failure');
+        } catch (QueryException $e) {
+            $this->assertStringContainsString('synthetic source failure', $e->getMessage());
+        }
+        $this->assertSame(0, DB::table('student_course_results')->count());
+        $this->assertSame(0, DB::table(HistoricalExamSchema::WORK)->count());
+        $this->assertSame(0, DB::table(HistoricalExamSchema::OUTCOMES)->count());
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        DB::table('academic_catalog_control')->increment('revision');
+        $this->expectException(AcademicCatalogException::class);
+        $this->applyPrepared($p);
+    }
+
+    public function test_historical_shared_replacement_actual_command_reconstructs_persisted_source_and_does_not_publish(): void
+    {
+        $p = $this->prepared();
+        [$s, $actor, $bundle, $r, $id, $files, $workbook] = $p;
+        $output = $this->path('-command-result.json');
+        $this->artisan('transcript-replacement:import-marks', ['action' => 'apply', '--actor' => '1',
+            '--source' => $files[0]['path'], '--source-hash' => $files[0]['sha256'], '--workbook' => $workbook,
+            '--review' => $files[1]['path'], '--review-sha256' => $files[1]['sha256'], '--review-hash' => CompletionData::hash($r),
+            '--expected-revision' => $r['expected_revision'], '--operation-id' => $id,
+            '--confirm' => 'import-reviewed-results-leave-held-rows', '--output' => $output])->assertExitCode(0);
+        $this->assertFileExists($output);
+        $this->assertSame(0, $s->status($actor, $id)['official_approvals_created']);
+    }
+
+    public function test_historical_shared_replacement_first_live_read_is_read_only_and_refuses_missing_target_schema(): void
+    {
+        $p = $this->prepared();
+        $args = ['mode' => 'live', '--actor' => '1', '--source' => $p[5][0]['path'], '--source-hash' => $p[5][0]['sha256'], '--workbook' => $p[6]];
+        $logs = DB::table('user_activity_logs')->count();
+        $out = $this->path('-first-live-read.json');
+        $this->artisan('transcript-replacement:review-marks', $args + ['--output' => $out])->assertExitCode(0);
+        $this->assertFileExists($out);
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame(0, DB::table('student_course_results')->count());
+        Schema::drop(HistoricalExamSchema::OUTCOMES); // Synthetic empty test table, never an operator command.
+        $blocked = $this->path('-blocked-live-read.json');
+        $this->artisan('transcript-replacement:review-marks', $args + ['--output' => $blocked])->assertExitCode(1);
+        $this->assertFileDoesNotExist($blocked);
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+    }
+
+    public function test_historical_shared_replacement_explicit_approval_requires_all_roster_and_is_idempotent_without_rewriting_marks(): void
+    {
+        $p = $this->prepared([3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
+        $saved = $this->applyPrepared($p);
+        $actor = $p[1];
+        $publisher = app(SharedMarkPublication::class);
+        $review = $publisher->preview($actor, $p[4]);
+        $this->assertCount(1, $review['eligible_offerings']);
+        $before = DB::table('student_course_results')->get()->toJson();
+        $id = (string) Str::uuid();
+        $approved = $publisher->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id);
+        $this->assertSame('SOURCE_OFFERINGS_APPROVED', $approved['status']);
+        $this->assertSame($before, DB::table('student_course_results')->get()->toJson());
+        $this->assertSame(3, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['total_included_credit_hours']);
+        $this->assertSame(3.0, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['gpa']);
+        $this->assertSame('VERIFIED', $publisher->verify($actor, $id)['status']);
+        $logs = DB::table('user_activity_logs')->count();
+        DB::table('academic_catalog_control')->increment('revision');
+        $this->assertSame($approved, $publisher->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id));
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame(0, $saved['official_approvals_created']);
+    }
+
+    public function test_historical_shared_replacement_uncovered_students_prevent_offering_approval(): void
+    {
+        $p = $this->prepared();
+        $this->applyPrepared($p);
+        $publication = app(SharedMarkPublication::class)->preview($p[1], $p[4]);
+        $this->assertSame('BLOCKED', $publication['status']);
+        $this->assertSame([2], $publication['blocked_offerings'][0]['uncovered_registration_ids']);
+        $this->assertSame(2, DB::table('grade_approvals')->value('approval_status_id'));
+        $this->assertFalse(app(GradeService::class)->isOfficiallyVisibleAttempt(StudentCourseRegistration::with('studentCourseResult', 'courseOffering')->findOrFail(1)));
+    }
+
+    public function test_historical_shared_replacement_cached_exam_zero_is_not_invented_as_an_observed_mark(): void
+    {
+        $p = $this->prepared([2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S1', 'K' => '6', 'L' => '-', 'M' => null, 'N' => null, 'O' => null, 'P' => null, 'Q' => '0', 'R' => '6', 'S' => 'راسب'],
+            3 => ['I' => 'SYN-NOT-IN-DATABASE']]);
+        $this->applyPrepared($p);
+        $r = StudentCourseRegistration::with('studentCourseResult', 'courseOffering')->findOrFail(1);
+        $this->assertEquals(6, $r->studentCourseResult->final_mark);
+        $this->assertTrue(HistoricalOutcomeGuard::preservesOutcome($r));
+        $summary = HistoricalOutcomeGuard::aggregateSummary($r);
+        $this->assertNull($summary['examination_mark']);
+        $this->assertFalse(DB::table('student_grade_components')->whereNotNull('mark')->exists());
+        DB::table('grade_approvals')->where('course_offering_id', 1)->update(['approval_status_id' => 1]);
+        $gpa = app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1);
+        $this->assertSame(0.0, $gpa['gpa']);
+        $this->assertSame(3, $gpa['total_included_credit_hours']);
+    }
+
+    public function test_historical_shared_replacement_preview_uses_readable_roster_guard_without_relocking_every_registration(): void
+    {
+        $p = $this->prepared();
+        $rosterLocks = [];
+        DB::listen(function ($q) use (&$rosterLocks) {
+            if (str_contains($q->sql, 'student_course_registrations') && str_contains(strtolower($q->sql), 'for update')) {
+                $rosterLocks[] = $q->sql;
+            }
+        });
+        $this->assertSame($p[3], $p[0]->preview($p[1], $p[2], $p[3]['reset_operation_id']));
+        $this->assertSame([], $rosterLocks);
+    }
+
+    public function test_historical_shared_replacement_bulk_read_preserves_canonical_identity_and_does_not_write(): void
+    {
+        $service = app(CourseOfferingContextService::class);
+        $actor = User::findOrFail(1);
+        $target = ['student_id' => 1, 'course_id' => 1, 'academic_program_id' => 1, 'academic_year_id' => 1, 'semester_id' => 1, 'registration_id' => null];
+        $writes = [];
+        DB::listen(function ($q) use (&$writes) {
+            if (preg_match('/^\s*(insert|update|delete|replace|alter|create)\b/i', $q->sql)) {
+                $writes[] = $q->sql;
+            }
+        });
+        DB::transaction(function () use ($service, $actor, $target) {
+            $single = $service->resolveManualRecordingIdentity(Student::findOrFail(1), Course::findOrFail(1), 1, 1, $actor);
+            $count = 0;
+            DB::listen(function () use (&$count) {
+                $count++;
+            });
+            $batch = $service->manualRecordingBatchForRoot($actor, array_fill(0, 100, $target));
+            $this->assertSame([], $batch['errors']);
+            $this->assertSame($single, $batch['contexts']['1:1:1:1']);
+            $this->assertLessThan(80, $count, 'Repeated source rows must not repeat per-row authorization and relationship queries.');
+        });
+        $this->assertSame([], $writes);
+        DB::table('roles')->where('role_id', 1)->update(['role_code' => 'exam_board']);
+        $this->expectException(HttpException::class);
+        DB::transaction(fn () => $service->manualRecordingBatchForRoot(User::findOrFail(1), [$target]));
+    }
+}

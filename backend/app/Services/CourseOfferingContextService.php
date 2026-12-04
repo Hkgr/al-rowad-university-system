@@ -2,28 +2,32 @@
 
 namespace App\Services;
 
+use App\Exceptions\AcademicCatalogException;
+use App\Exceptions\AcademicPlanException;
 use App\Exceptions\CourseOfferingClosureException;
 use App\Exceptions\CourseOfferingContextException;
+use App\Exceptions\GradeException;
 use App\Models\AcademicProgram;
 use App\Models\AcademicYear;
 use App\Models\Course;
 use App\Models\CourseOffering;
 use App\Models\ProgramCourse;
 use App\Models\Semester;
+use App\Models\Student;
 use App\Models\StudentCourseRegistration;
 use App\Models\User;
 use App\Support\CourseOfferingContext;
+use App\Support\ExamManualGradeEntryAccess;
 use App\Support\SemesterOfferingGovernance;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class CourseOfferingContextService
 {
     public const UNIQUE_INDEX = 'uq_course_offering_program_term';
 
-    public function __construct(private DataScopeService $dataScope)
-    {
-    }
+    public function __construct(private DataScopeService $dataScope) {}
 
     public function resolveContext(
         int $courseId,
@@ -148,13 +152,15 @@ class CourseOfferingContextService
     {
         if (Schema::hasTable('academic_catalog_control')) {
             if ($context->catalogRevision === null) {
-                throw new \App\Exceptions\AcademicCatalogException('أعد تحميل سياق البرنامج قبل إنشاء الطرح.', 'academic_catalog_stale');
+                throw new AcademicCatalogException('أعد تحميل سياق البرنامج قبل إنشاء الطرح.', 'academic_catalog_stale');
             }
+
             return app(AcademicCatalogTransaction::class)->run(
                 fn () => $this->persistClosedOffering(array_merge($context->offeringAttributes(), $attributes)),
                 $context->catalogRevision,
             );
         }
+
         return $this->persistClosedOffering(array_merge($context->offeringAttributes(), $attributes));
     }
 
@@ -165,20 +171,28 @@ class CourseOfferingContextService
      */
     public function retainCatalogProofWithinTransaction(CourseOfferingContext $context): void
     {
-        if (!Schema::hasTable('academic_catalog_control') && $context->catalogRevision === null) return;
-        if (\Illuminate\Support\Facades\DB::transactionLevel() < 1) throw new \LogicException('Offering context proof requires its existing write transaction.');
-        if ($context->catalogRevision === null) throw new \App\Exceptions\AcademicCatalogException('أعد تحميل سياق البرنامج قبل تعديل هوية الطرح.', 'academic_catalog_stale');
+        if (! Schema::hasTable('academic_catalog_control') && $context->catalogRevision === null) {
+            return;
+        }
+        if (DB::transactionLevel() < 1) {
+            throw new \LogicException('Offering context proof requires its existing write transaction.');
+        }
+        if ($context->catalogRevision === null) {
+            throw new AcademicCatalogException('أعد تحميل سياق البرنامج قبل تعديل هوية الطرح.', 'academic_catalog_stale');
+        }
         app(AcademicCatalogTransaction::class)->run(static fn () => null, $context->catalogRevision);
     }
 
     /** Recording evidence, not enrollment eligibility or an invented historical curriculum. */
-    public function resolveManualRecordingIdentity(\App\Models\Student $student, Course $course, int $yearId, int $semesterId, User $actor): array
+    public function resolveManualRecordingIdentity(Student $student, Course $course, int $yearId, int $semesterId, User $actor): array
     {
-        app(\App\Support\ExamManualGradeEntryAccess::class)->authorize($actor, $student);
+        app(ExamManualGradeEntryAccess::class)->authorize($actor, $student);
         abort_unless($this->dataScope->scopeManualGradeCourses(Course::query(), $actor)->whereKey($course->getKey())->exists(), 403);
         $program = AcademicProgram::with('department.college')->find($student->academic_program_id);
         abort_unless($program && $this->dataScope->canMutateProgram($actor, $program), 403);
-        if (!$program->department?->college) throw CourseOfferingContextException::programContextIncomplete();
+        if (! $program->department?->college) {
+            throw CourseOfferingContextException::programContextIncomplete();
+        }
         AcademicYear::findOrFail($yearId);
         Semester::findOrFail($semesterId);
         // Inactive membership is persisted evidence too. No classifications or dates are inferred.
@@ -187,17 +201,83 @@ class CourseOfferingContextService
         $attemptIds = StudentCourseRegistration::where('student_id', $student->getKey())
             ->whereHas('courseOffering', fn ($q) => $q->where('course_id', $course->getKey())->where('academic_program_id', $program->getKey()))
             ->orderBy('student_course_registration_id')->pluck('student_course_registration_id')->all();
-        if ($membershipIds === [] && $attemptIds === []) {
-            throw new \App\Exceptions\GradeException('لا توجد علاقة برنامج محفوظة أو محاولة سابقة تربط هذا المقرر ببرنامج الطالب.', status: 409, errorCode: 'manual_recording_relationship_missing');
+
+        return $this->manualRecordingDescription($student, $course, $program, $yearId, $semesterId, $membershipIds, $attemptIds);
+    }
+
+    private function manualRecordingDescription(Student $student, Course $course, AcademicProgram $program, int $yearId, int $semesterId, array $membershipIds, array $attemptIds): array
+    {
+        if (! $program->department?->college) {
+            throw CourseOfferingContextException::programContextIncomplete();
         }
+        if ($membershipIds === [] && $attemptIds === []) {
+            throw new GradeException('لا توجد علاقة برنامج محفوظة أو محاولة سابقة تربط هذا المقرر ببرنامج الطالب.', status: 409, errorCode: 'manual_recording_relationship_missing');
+        }
+
         return ['attributes' => ['course_id' => (int) $course->getKey(), 'academic_program_id' => (int) $program->getKey(),
             'department_id' => (int) $program->department_id, 'academic_year_id' => $yearId, 'semester_id' => $semesterId],
             'evidence' => ['program_course_ids' => $membershipIds, 'registration_ids' => $attemptIds]];
     }
 
-    public function createManualRecordingOffering(\App\Models\Student $student, Course $course, int $yearId, int $semesterId, User $actor): CourseOffering
+    /** Root-only READ planning for the private source workflow. Ordinary callers and ALL writers retain their existing guards. */
+    public function manualRecordingBatchForRoot(User $actor, array $targets): array
+    {
+        abort_unless(DB::transactionLevel() > 0 && User::find($actor->getKey())?->isSuperAdmin(), 403);
+        app(ExamManualGradeEntryAccess::class)->authorize($actor);
+        $studentIds = array_values(array_unique(array_column($targets, 'student_id')));
+        $courseIds = array_values(array_unique(array_column($targets, 'course_id')));
+        $students = $this->dataScope->scopeManualGradeStudents(Student::query(), $actor)->whereKey($studentIds)->get()->keyBy('student_id');
+        $courses = $this->dataScope->scopeManualGradeCourses(Course::query(), $actor)->whereKey($courseIds)->get()->keyBy('course_id');
+        $programs = $this->dataScope->scopeProgramsForMutation(AcademicProgram::query(), $actor)->whereKey($students->pluck('academic_program_id')->unique())
+            ->with('department.college')->get()->keyBy('academic_program_id');
+        $years = AcademicYear::whereKey(array_unique(array_column($targets, 'academic_year_id')))->pluck('academic_year_id')->flip();
+        $semesters = Semester::whereKey(array_unique(array_column($targets, 'semester_id')))->pluck('semester_id')->flip();
+        $attempts = [];
+        foreach (DB::table('student_course_registrations as r')->join('course_offerings as o', 'o.course_offering_id', '=', 'r.course_offering_id')
+            ->whereIn('r.student_id', $studentIds)->whereIn('o.course_id', $courseIds)->orderBy('r.student_course_registration_id')
+            ->get(['r.student_course_registration_id', 'r.student_id', 'o.course_id', 'o.academic_program_id']) as $row) {
+            $attempts[$row->student_id.':'.$row->academic_program_id.':'.$row->course_id][] = $row->student_course_registration_id;
+        }
+        $plans = [];
+        $members = [];
+        $contexts = [];
+        $errors = [];
+        foreach ($targets as $target) {
+            $key = implode(':', [$target['student_id'], $target['course_id'], $target['academic_year_id'], $target['semester_id']]);
+            $student = $students->get($target['student_id']);
+            $course = $courses->get($target['course_id']);
+            $program = $student ? $programs->get($student->academic_program_id) : null;
+            if (! $student || ! $course || ! $program || (int) $student->academic_program_id !== $target['academic_program_id']
+                || ! $years->has($target['academic_year_id']) || ! $semesters->has($target['semester_id'])) {
+                $errors[$key] = 'manual_recording_scope_or_identity_unavailable';
+
+                continue;
+            }
+            if ($target['registration_id'] !== null) {
+                continue;
+            } // Existing attempt is independent evidence; do not re-pin it to today's curriculum.
+            try {
+                // One canonical assigned-context resolution per student, NOT per source row.
+                $plan = $plans[$student->getKey()] ??= AcademicPlanContext::forStudent($student);
+                $group = $plan->programId.':'.($plan->versionId ?? 'legacy');
+                if (! isset($members[$group])) {
+                    $members[$group] = $plan->courses()->whereIn('course_id', $courseIds)->orderBy('program_course_id')->get(['program_course_id', 'course_id'])
+                        ->groupBy('course_id')->map(fn ($rows) => $rows->pluck('program_course_id')->all())->all();
+                }
+                $contexts[$key] = $this->manualRecordingDescription($student, $course, $program, $target['academic_year_id'], $target['semester_id'],
+                    $members[$group][$course->getKey()] ?? [], $attempts[$student->getKey().':'.$program->getKey().':'.$course->getKey()] ?? []);
+            } catch (AcademicPlanException|GradeException|CourseOfferingContextException $e) {
+                $errors[$key] = $e->errorCode;
+            }
+        }
+
+        return ['students' => $students, 'courses' => $courses, 'contexts' => $contexts, 'errors' => $errors];
+    }
+
+    public function createManualRecordingOffering(Student $student, Course $course, int $yearId, int $semesterId, User $actor): CourseOffering
     {
         $identity = $this->resolveManualRecordingIdentity($student, $course, $yearId, $semesterId, $actor);
+
         return $this->persistClosedOffering($identity['attributes']);
     }
 

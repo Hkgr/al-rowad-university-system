@@ -397,6 +397,17 @@ final class SharedCatalogueProjection
         return array_intersect_key($c, array_flip(['course_id', 'course_code', 'course_name', 'credit_hours', 'theoretical_hours', 'practical_hours', 'description', 'is_active', 'updated_at']));
     }
 
+    /** Same qualified source vocabulary as the reviewed catalogue; not fuzzy programme assignment. */
+    public function examinationUnit(mixed $label): ?array
+    {
+        return $this->unit(['A' => ['value' => $label]]);
+    }
+
+    public function sameSourceSubject(mixed $a, mixed $b): bool
+    {
+        return $this->namesMatch($a, $b);
+    }
+
     private function assertRow(array $row, array $bundle): void
     {
         if (($row['reference']['sheet'] ?? null) !== SharedExamWorkbookSource::PLAN_SHEET

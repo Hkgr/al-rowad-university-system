@@ -129,6 +129,7 @@ final class HistoricalExamWorkService
     {
         return $this->tx->snapshot(function()use($actor,$bundle,$id) {
             $work=$this->find($actor,$id);$stored=json_decode($work->proposal,true,flags:JSON_THROW_ON_ERROR);
+            if (isset($stored['shared_replacement_profile'])) $this->fail('shared_source_requires_replacement_review','Use the separate reviewed shared-source replacement workflow; this is not an older handoff proposal.');
             if(!hash_equals($stored['bundle_digest'],CompletionData::hash($bundle)))$this->fail('bundle_changed');
             $state=(new ExamReconciliationProjection($stored['projection_contract'] ?? ExamReconciliationProjection::LEGACY_CONTRACT))->state($bundle,app(ExamDatabase::class)->read($actor));
             $a=$stored['action'];$row=$a['original_source'];$row['values']=$a['reconciled_values'];
@@ -276,6 +277,7 @@ final class HistoricalExamWorkService
             abort_unless($receipt&&$receipt['actor_id']===(int)$actor->getKey(),404);
             $work=$this->find($actor,$receipt['value']['result']['work_item_id']);
             $proposal=json_decode($work->proposal,true,flags:JSON_THROW_ON_ERROR);
+            if (isset($proposal['shared_replacement_profile'])) $this->fail('shared_source_requires_replacement_review','Verify this result with the shared-source import operation, preserving its original UUID.');
             if(!hash_equals($proposal['bundle_digest'],CompletionData::hash($bundle)))$this->fail('bundle_changed');
             $event=DB::table(Tables::OUTCOMES)->where('request_id',$id)->first();
             if(!$event||(int)$event->actor_user_id!==(int)$actor->getKey()||!hash_equals($event->request_hash,$receipt['value']['digest'])

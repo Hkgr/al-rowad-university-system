@@ -1,0 +1,378 @@
+<?php
+
+namespace App\Services\TranscriptReplacement;
+
+use App\Exceptions\AcademicCatalogException;
+use App\Exceptions\AcademicPlanException;
+use App\Exceptions\CourseOfferingContextException;
+use App\Exceptions\GradeException;
+use App\Exceptions\RegistrationException;
+use App\Models\Course;
+use App\Models\CourseOffering;
+use App\Models\Student;
+use App\Models\StudentCourseRegistration;
+use App\Models\User;
+use App\Services\AcademicCatalogTransaction;
+use App\Services\AcademicPlanContext;
+use App\Services\CourseOfferingContextService;
+use App\Services\GradeService;
+use App\Services\HistoricalExams\ExamDatabase;
+use App\Services\HistoricalExams\ExamEvidence;
+use App\Services\RegistrationService;
+use App\Services\StudentCompletion\CompletionData;
+use App\Services\StudentCompletion\CompletionReceipts;
+use App\Support\HistoricalExamSchema;
+use App\Support\HistoricalOutcomeGuard;
+use App\Support\IncompleteOutcomeGuard;
+use App\Support\SharedExaminationOutcome;
+use App\Support\SupplementaryExamTargetGuard;
+use App\Support\TransactionSchemaProof;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Ramsey\Uuid\Uuid;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/** Stage two is a separate, explicitly reviewed import. No offering approval or announcement is created. */
+final class SharedMarkImport
+{
+    public const REVIEW = 'shared-examination-results.review.v2';
+
+    public function __construct(private ExperimentalMarkReset $reset, private SharedMarkProjection $projection,
+        private AcademicCatalogTransaction $catalogue, private CompletionReceipts $receipts,
+        private CourseOfferingContextService $contexts, private RegistrationService $registrations) {}
+
+    public function preview(User $actor, array $bundle, string $resetId): array
+    {
+        $this->reset->authorize($actor);
+
+        return $this->catalogue->snapshot(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $resetId) {
+            $this->reset->authorize($actor);
+            if ($this->reset->status($actor, $resetId)['bundle_hash'] !== CompletionData::hash($bundle)) {
+                $this->fail('reset_source_does_not_match');
+            }
+            if ($this->reset->verify($actor, $resetId)['status'] !== 'VERIFIED') {
+                $this->fail('reset_no_longer_matches');
+            }
+            HistoricalExamSchema::requireReady();
+            if (IncompleteOutcomeGuard::installed()) {
+                IncompleteOutcomeGuard::assertReady();
+            }
+            AcademicPlanContext::assertReady();
+            $state = app(ExamDatabase::class)->read($actor);
+            $proposal = $this->projection->build($bundle, $state);
+            $targets = array_values(array_map(fn ($i) => $i['context'], array_filter($proposal['intents'], fn ($i) => $i['selection'] === 'SELECTED_WHOLE_SOURCE_ROW')));
+            $batch = $this->contexts->manualRecordingBatchForRoot($actor, $targets);
+            $checkedOfferings = [];
+            foreach ($proposal['intents'] as &$intent) {
+                if ($intent['selection'] !== 'SELECTED_WHOLE_SOURCE_ROW') {
+                    continue;
+                }
+                $c = $intent['context'];
+                try {
+                    $key = implode(':', [$c['student_id'], $c['course_id'], $c['academic_year_id'], $c['semester_id']]);
+                    if (isset($batch['errors'][$key])) {
+                        throw new GradeException('Historical recording context is unavailable.', status: 409, errorCode: $batch['errors'][$key]);
+                    }
+                    $proof = $this->context($c, $state, $batch['contexts'][$key] ?? null, $checkedOfferings);
+                    $intent['recording_context'] = $proof;
+                } catch (\Throwable $e) {
+                    if (! $e instanceof RegistrationException && ! $e instanceof GradeException
+                        && ! $e instanceof CourseOfferingContextException && ! $e instanceof AcademicPlanException
+                        && ! $e instanceof AcademicCatalogException && ! $e instanceof HttpException) {
+                        throw $e; // Programming/schema defects must not be hidden as an individual source hold.
+                    }
+                    $code = $e->errorCode ?? 'recording_context_not_authorized';
+                    $intent['blockers'][] = $code;
+                    $intent['selection'] = 'HELD';
+                    $proposal['blocker_counts'][$code] = ($proposal['blocker_counts'][$code] ?? 0) + 1;
+                }
+            }
+            unset($intent);
+            $selected = array_filter($proposal['intents'], fn ($i) => $i['selection'] === 'SELECTED_WHOLE_SOURCE_ROW');
+            $proposal['counts']['selected_contexts'] = count($selected);
+            $proposal['counts']['new_historical_registrations_selected'] = count(array_filter($selected, fn ($i) => $i['context']['registration_id'] === null));
+            $proposal['counts']['held_observations'] = count(array_filter($proposal['intents'], fn ($i) => $i['selection'] === 'HELD'));
+            $proposal['writer_implemented'] = true;
+            $proposal['official_publication'] = false;
+            $proposal['status'] = 'LIVE_REVIEW_REQUIRED';
+
+            return CompletionData::canonical(['contract' => self::REVIEW, 'actor_id' => (int) $actor->getKey(),
+                'source_outcome_authority' => SharedExaminationOutcome::AUTHORITY, 'bundle_hash' => CompletionData::hash($bundle),
+                'reset_operation_id' => $resetId, 'expected_revision' => $this->catalogue->revision(),
+                'recording_date_basis' => 'actual_execution_date_not_invented_historical_date', 'proposal' => $proposal,
+                'status' => count($selected) > 0 ? 'REVIEW_REQUIRED' : 'BLOCKED', 'database_writes' => false,
+                'effect' => 'reviewed_source_results_pending_existing_offering_approval_no_component_invention',
+                'reason' => 'Replace user-declared experimental marks with reviewed database-2 source outcomes and source-plan credits.']);
+        }));
+    }
+
+    private function context(array $c, array $state, ?array $identity, array &$checkedOfferings): array
+    {
+        if ($c['registration_id'] !== null) {
+            $r = StudentCourseRegistration::with('courseOffering')->findOrFail($c['registration_id']);
+            IncompleteOutcomeGuard::assertOrdinaryWrite((int) $r->getKey());
+            SupplementaryExamTargetGuard::assertOrdinaryMutationAvailable((int) $r->getKey());
+            $offering = $r->courseOffering;
+            $proof = ['registration_id' => (int) $r->getKey()];
+        } else {
+            if ($identity === null) {
+                $this->fail('recording_identity_proof_missing');
+            }
+            $choices = array_values(array_filter($state['course_offerings'], fn ($o) => (int) $o['course_id'] === $c['course_id']
+                && (int) $o['academic_program_id'] === $c['academic_program_id'] && (int) $o['academic_year_id'] === $c['academic_year_id']
+                && (int) $o['semester_id'] === $c['semester_id']));
+            if (count($choices) > 1) {
+                $this->fail('offering_ambiguous');
+            }
+            $offering = $choices ? CourseOffering::findOrFail($choices[0]['course_offering_id']) : null;
+            $proof = $identity['evidence'];
+        }
+        if ($offering && ! isset($checkedOfferings[$offering->getKey()])) {
+            if (! in_array($offering->status, ['open', 'closed'], true) || app(GradeService::class)->isOfficiallyApprovedOffering($offering)) {
+                $this->fail('offering_approved_or_ineligible');
+            }
+            // Same canonical availability decision, once per offering in this fenced read.
+            // The mutable variant repeatedly locks/loads the entire roster for every source row.
+            SupplementaryExamTargetGuard::assertCourseOfferingConfigurationsReadable([(int) $offering->getKey()]);
+            $checkedOfferings[$offering->getKey()] = true;
+        }
+
+        return ['course_offering_id' => $offering ? (int) $offering->getKey() : null,
+            'create_offering' => $offering === null, 'evidence' => $proof,
+            'new_registration_date_basis' => 'actual_recording_date_not_an_invented_historical_exam_or_enrollment_date'];
+    }
+
+    public function apply(User $actor, array $bundle, array $review, string $hash, string $expected, string $id, array $artifacts): array
+    {
+        $this->reset->authorize($actor);
+        if (! Str::isUuid($id) || ! ctype_digit($expected) || ($review['contract'] ?? null) !== self::REVIEW
+            || ($review['actor_id'] ?? null) !== (int) $actor->getKey() || ($review['expected_revision'] ?? null) !== $expected
+            || ($review['bundle_hash'] ?? null) !== CompletionData::hash($bundle) || ! hash_equals($hash, CompletionData::hash($review))) {
+            $this->fail('review_invalid');
+        }
+        $intent = ['actor_id' => (int) $actor->getKey(), 'bundle_hash' => $review['bundle_hash'], 'review_hash' => $hash,
+            'expected_revision' => $expected, 'reset_operation_id' => $review['reset_operation_id'], 'artifacts' => array_column($artifacts, 'sha256', 'name')];
+
+        return $this->catalogue->run(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $review, $hash, $expected, $id, $intent, $artifacts) {
+            $this->reset->authorize($actor);
+            if ($saved = $this->receipts->find('shared_marks_result', $id)) {
+                if ($saved['actor_id'] !== (int) $actor->getKey() || CompletionData::hash($saved['value']['intent']) !== CompletionData::hash($intent)) {
+                    $this->fail('operation_content_changed');
+                }
+
+                return $saved['value']['result'];
+            }
+            if ($this->receipts->find('shared_marks_start', $id)) {
+                $this->fail('partial_receipt_requires_inspection');
+            }
+            if ($expected !== $this->catalogue->revision()) {
+                $this->fail('stale');
+            }
+            $this->assertArtifacts($artifacts);
+            HistoricalExamSchema::requireReady();
+            if (IncompleteOutcomeGuard::installed()) {
+                IncompleteOutcomeGuard::assertReady();
+            }
+            DB::table('academic_plan_control')->where('control_id', 1)->lockForUpdate()->first();
+            foreach (['academic_programs' => 'academic_program_id', 'students' => 'student_id', 'courses' => 'course_id',
+                'course_offerings' => 'course_offering_id', 'grade_approvals' => 'grade_approval_id',
+                'grade_part_approvals' => 'grade_part_approval_id', 'student_course_registrations' => 'student_course_registration_id',
+                'grade_components' => 'grade_component_id', 'student_grade_components' => 'student_grade_component_id'] as $table => $pk) {
+                DB::table($table)->select($pk)->orderBy($pk)->lockForUpdate()->get();
+            }
+            // A single full revalidation before writes, never once for each imported action.
+            $fresh = $this->preview($actor, $bundle, $review['reset_operation_id']);
+            if ($fresh['status'] !== 'REVIEW_REQUIRED' || ! hash_equals($hash, CompletionData::hash($fresh))) {
+                $this->fail('review_changed');
+            }
+            $preserved = app(ExamEvidence::class)->capture($actor, ['actions' => []]);
+            $this->receipts->put($actor, 'shared_marks_start', $id, $intent);
+            $results = [];
+            $now = now('UTC')->format('Y-m-d H:i:s');
+            foreach ($fresh['proposal']['intents'] as $a) {
+                if ($a['selection'] !== 'SELECTED_WHOLE_SOURCE_ROW') {
+                    continue;
+                }
+                $result = $this->record($actor, $review['bundle_hash'], $bundle['source']['sha256'], $a, $id, $hash, $now);
+                $results[] = $result;
+                if (isset($preserved['student_course_registrations'][(string) $result['registration_id']])) {
+                    // This import updates only the cached result status; pinning/date/status/ownership stay unchanged.
+                    $preserved['student_course_registrations'][(string) $result['registration_id']] = CompletionData::hash(
+                        (array) DB::table('student_course_registrations')->where('student_course_registration_id', $result['registration_id'])->first());
+                }
+            }
+            if (! app(ExamEvidence::class)->verify($actor, $preserved)) {
+                $this->fail('preserved_academic_evidence_changed');
+            }
+            $this->assertArtifacts($artifacts);
+            $result = CompletionData::canonical(['operation_id' => $id,
+                'status' => $fresh['proposal']['counts']['held_observations'] > 0 ? 'PARTIAL_IMPORTED_PENDING_APPROVAL' : 'IMPORTED_PENDING_APPROVAL',
+                'counts' => $fresh['proposal']['counts'], 'imported_results' => count($results), 'results' => $results,
+                'held_observations' => $fresh['proposal']['counts']['held_observations'], 'blocker_counts' => $fresh['proposal']['blocker_counts'],
+                'revision_before' => $expected, 'revision_after' => $this->catalogue->revision(),
+                'official_approvals_created' => 0, 'result_announcements_created' => 0, 'student_component_marks_created' => 0,
+                'new_historical_registrations' => count(array_filter($results, fn ($r) => $r['created_registration'])),
+                'new_registrations' => 'completed_historical_recording_not_current_enrollment', 'preserved' => $preserved]);
+            $this->receipts->put($actor, 'shared_marks_result', $id, ['intent' => $intent, 'result' => $result]);
+
+            return $result;
+        }));
+    }
+
+    private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now): array
+    {
+        $c = $a['context'];
+        $student = Student::findOrFail($c['student_id']);
+        $course = Course::findOrFail($c['course_id']);
+        $created = $c['registration_id'] === null;
+        if ($created) {
+            $offering = $a['recording_context']['course_offering_id'] ? CourseOffering::findOrFail($a['recording_context']['course_offering_id'])
+                : CourseOffering::where('course_id', $c['course_id'])->where('academic_program_id', $c['academic_program_id'])
+                    ->where('academic_year_id', $c['academic_year_id'])->where('semester_id', $c['semester_id'])->first();
+            $offering ??= $this->contexts->createManualRecordingOffering($student, $course, $c['academic_year_id'], $c['semester_id'], $actor);
+            $r = $this->registrations->prepareManualGradeRegistration($student, $offering, $actor, [
+                'confirmed' => true, 'reason' => 'Reviewed historical source recording '.$operation,
+                'course_id' => $c['course_id'], 'academic_year_id' => $c['academic_year_id'], 'semester_id' => $c['semester_id'],
+            ]);
+            $completed = DB::table('registration_statuses')->where('status_code', 'completed')->value('registration_status_id');
+            if (! $completed) {
+                $this->fail('completed_registration_status_missing');
+            }
+            $r->update(['registration_status_id' => $completed]);
+        } else {
+            $r = StudentCourseRegistration::findOrFail($c['registration_id']);
+        }
+        IncompleteOutcomeGuard::assertOrdinaryWrite((int) $r->getKey());
+        SupplementaryExamTargetGuard::assertOrdinaryMutationAvailable((int) $r->getKey());
+        if (DB::table('student_course_results')->where('student_course_registration_id', $r->getKey())->exists()
+            || DB::table('student_grade_components')->where('student_course_registration_id', $r->getKey())->whereNotNull('mark')->exists()) {
+            $this->fail('target_no_longer_empty');
+        }
+        $before = ['snapshot' => HistoricalOutcomeGuard::snapshot((int) $r->getKey()), 'registration_full' => $r->getAttributes()];
+        $action = CompletionData::hash([$c, $a['source_reference'], $a['source_row_hash']]);
+        $work = (string) Uuid::uuid5($operation, 'work:'.$action);
+        $request = (string) Uuid::uuid5($operation, 'outcome:'.$action);
+        $status = DB::table('result_statuses')->where('status_code', $a['outcome'])->where('is_active', 1)->value('result_status_id');
+        if (! $status) {
+            $this->fail('result_status_missing');
+        }
+        $sourceEvidence = SharedExaminationOutcome::evidence($a, $bundleHash, $reviewHash, (int) $status);
+        $proposal = $this->workProposal($a, $student, $course, $r, $sourceEvidence);
+        DB::table(HistoricalExamSchema::WORK)->insert(['work_item_id' => $work, 'operation_id' => $operation, 'action_id' => $action,
+            'actor_user_id' => $actor->getKey(), 'student_id' => $c['student_id'], 'course_id' => $c['course_id'],
+            'academic_program_id' => $c['academic_program_id'], 'academic_year_id' => $c['academic_year_id'], 'semester_id' => $c['semester_id'],
+            'course_offering_id' => $r->course_offering_id, 'student_course_registration_id' => $r->getKey(), 'kind' => 'correction_review',
+            'source_reference' => $a['source_reference']['sheet'].':'.$a['source_reference']['row'], 'baseline_hash' => CompletionData::hash($before),
+            'proposal' => CompletionData::json($proposal), 'created_at' => $now]);
+        $decimal = fn ($v) => sprintf('%d.%02d', intdiv($v, 100), $v % 100);
+        $resultId = DB::table('student_course_results')->insertGetId([
+            'student_course_registration_id' => $r->getKey(), 'theoretical_total' => null, 'practical_total' => null,
+            'coursework_total' => $a['coursework_cents'] === null ? '0.00' : $decimal($a['coursework_cents']),
+            'final_mark' => $decimal($a['total_cents']), 'result_status_id' => $status, 'is_deprived' => false,
+            'calculated_at' => $now, 'calculated_by_user_id' => $actor->getKey(), 'result_announced_at' => null, 'created_at' => $now, 'updated_at' => $now,
+        ], 'student_course_result_id');
+        DB::table('student_course_registrations')->where('student_course_registration_id', $r->getKey())->update(['result_status_id' => $status, 'updated_at' => $now]);
+        DB::table(HistoricalExamSchema::CREDITS)->insert(['student_course_registration_id' => $r->getKey(), 'revision' => 1,
+            'credit_hours' => $a['target']['credit_hours'], 'basis' => 'reviewed_shared_source_plan', 'work_item_id' => $work,
+            'operation_id' => $operation, 'action_id' => $action, 'source_hash' => $sourceHash, 'actor_user_id' => $actor->getKey(), 'created_at' => $now]);
+        $after = ['snapshot' => HistoricalOutcomeGuard::snapshot((int) $r->getKey()),
+            'registration_full' => StudentCourseRegistration::findOrFail($r->getKey())->getAttributes(), 'shared_source_outcome' => $sourceEvidence];
+        if (! SharedExaminationOutcome::valid($sourceEvidence, $after['snapshot'], (array) DB::table('course_offerings')->where('course_offering_id', $r->course_offering_id)->first())) {
+            $this->fail('source_outcome_evidence_invalid');
+        }
+        if (! $created && CompletionData::hash(array_diff_key($before['registration_full'], array_flip(['result_status_id', 'updated_at'])))
+            !== CompletionData::hash(array_diff_key($after['registration_full'], array_flip(['result_status_id', 'updated_at'])))) {
+            $this->fail('historical_registration_changed');
+        }
+        $digest = CompletionData::hash([$operation, $reviewHash, $action, $sourceEvidence]);
+        $outcome = DB::table(HistoricalExamSchema::OUTCOMES)->insertGetId(['student_course_registration_id' => $r->getKey(),
+            'work_item_id' => $work, 'revision' => 1, 'request_id' => $request, 'request_hash' => $digest,
+            'actor_user_id' => $actor->getKey(), 'reason' => 'Explicit reviewed source replacement '.$operation,
+            'before_values' => CompletionData::json($before), 'after_values' => CompletionData::json($after), 'created_at' => $now], 'historical_outcome_id');
+        $this->receipts->put($actor, 'exam_correction', $request, ['digest' => $digest, 'before' => $before, 'after' => $after,
+            'result' => ['work_item_id' => $work, 'historical_outcome_id' => $outcome, 'status' => 'ADOPTED', 'replayed' => false],
+            'source_authority' => SharedExaminationOutcome::AUTHORITY, 'review_hash' => $reviewHash]);
+
+        return ['registration_id' => (int) $r->getKey(), 'result_id' => (int) $resultId, 'work_item_id' => $work,
+            'created_registration' => $created, 'source_reference' => $a['source_reference']];
+    }
+
+    private function workProposal(array $a, Student $student, Course $course, StudentCourseRegistration $r, array $e): array
+    {
+        $groups = [];
+        foreach (['coursework' => $a['coursework_cents'], 'exam' => $a['examination_cents']] as $name => $mark) {
+            $groups[$name] = ['source_aggregate_cents' => $mark, 'source_value' => $name === 'coursework' ? $a['source_values']['coursework'] : $a['source_values']['selected_examination_cache'],
+                'components' => [], 'missing_component_ids' => [], 'breakdown_complete' => false, 'representation' => 'aggregate_coursework_internal_breakdown_unavailable'];
+        }
+
+        return ['shared_replacement_profile' => SharedExaminationOutcome::CONTRACT, 'source_evidence' => $e, 'action' => [
+            'classification' => 'reviewed_shared_source_outcome', 'source_values' => $a['source_values'],
+            'component_mapping' => ['groups' => $groups], 'absence_evidence' => [], 'effective_final_absence' => false, 'ordinary_ungraded' => false,
+            'baseline' => ['student' => $student->getAttributes(), 'course' => $course->getAttributes()], 'period' => [
+                'academic_year_id' => $a['context']['academic_year_id'], 'semester_id' => $a['context']['semester_id']],
+            'blockers' => [], 'required_next_action' => 'Existing offering approval remains required; no new publication was performed.',
+        ]];
+    }
+
+    public function status(User $actor, string $id): array
+    {
+        $this->reset->authorize($actor);
+        if (! Str::isUuid($id)) {
+            $this->fail('operation_invalid');
+        }
+        $saved = $this->receipts->find('shared_marks_result', $id);
+        if (! $saved || $saved['actor_id'] !== (int) $actor->getKey()) {
+            $this->fail('result_not_found');
+        }
+
+        return $saved['value']['result'];
+    }
+
+    public function verify(User $actor, string $id): array
+    {
+        $this->reset->authorize($actor);
+
+        return $this->catalogue->snapshot(fn () => TransactionSchemaProof::within(function () use ($actor, $id) {
+            $saved = $this->status($actor, $id);
+            $blockers = [];
+            foreach (array_chunk(array_column($saved['results'], 'registration_id'), 200) as $ids) {
+                $registrations = StudentCourseRegistration::whereIn('student_course_registration_id', $ids)->get();
+                if ($registrations->count() !== count($ids)) {
+                    $blockers[] = 'imported_registration_missing';
+                }
+                try {
+                    HistoricalOutcomeGuard::assertBatch($registrations);
+                } catch (GradeException $e) {
+                    $blockers[] = $e->errorCode;
+                }
+            }
+            if (! app(ExamEvidence::class)->verify($actor, $saved['preserved'])) {
+                $blockers[] = 'preexisting_academic_evidence_changed';
+            }
+
+            return ['operation_id' => $id, 'status' => $blockers === [] ? 'VERIFIED' : 'CHANGED', 'blockers' => array_values(array_unique($blockers)),
+                'imported_results' => $saved['imported_results'], 'held_observations' => $saved['held_observations'], 'database_writes' => false,
+                'official_approval_inferred' => false];
+        }));
+    }
+
+    private function fail(string $code): never
+    {
+        throw new AcademicCatalogException('Shared mark import stopped. Preserve the source, review and UUID.', 'shared_marks_'.$code);
+    }
+
+    private function assertArtifacts(array $artifacts): void
+    {
+        if (array_column($artifacts, 'name') !== ['source', 'review']) {
+            $this->fail('immutable_artifacts_required');
+        }
+        $root = strtolower(str_replace('\\', '/', realpath(base_path('..'))).'/');
+        foreach ($artifacts as $file) {
+            if (! is_file($file['path']) || ! preg_match('/^[a-f0-9]{64}$/D', $file['sha256'])
+                || str_starts_with(strtolower(str_replace('\\', '/', realpath($file['path']))), $root)
+                || ! hash_equals($file['sha256'], hash_file('sha256', $file['path']))) {
+                $this->fail('immutable_artifact_changed');
+            }
+        }
+    }
+}
