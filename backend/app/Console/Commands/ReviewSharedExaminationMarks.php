@@ -10,6 +10,9 @@ use App\Services\StudentCompletion\CompletionSnapshot;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\SharedMarkProjection;
+use App\Support\HistoricalExamSchema;
+use App\Support\IncompleteOutcomeGuard;
+use App\Support\SupplementaryExamTargetGuard;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -49,6 +52,12 @@ final class ReviewSharedExaminationMarks extends Command
                 }
                 $actor = User::findOrFail((int) $actorId);
                 app(ExperimentalMarkReset::class)->authorize($actor);
+                // The first operator handoff must expose missing target packages BEFORE any clearing is considered.
+                HistoricalExamSchema::requireReady();
+                if (IncompleteOutcomeGuard::installed()) {
+                    IncompleteOutcomeGuard::assertReady();
+                }
+                SupplementaryExamTargetGuard::assertCourseOfferingConfigurationsReadable([]);
                 $rebuilt = $reader->prepare($this->required('workbook'), $source['source']['sha256']);
                 $expected = $source;
                 unset($expected['source']['path'], $rebuilt['source']['path']);

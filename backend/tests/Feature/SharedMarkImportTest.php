@@ -186,6 +186,25 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         }
     }
 
+    public function test_historical_shared_replacement_source_pass_below_normal_minimum_retains_status_without_inventing_grade_points(): void
+    {
+        $p = $this->prepared([
+            2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S1', 'K' => '20', 'Q' => '20', 'R' => '40', 'S' => 'ناجح'],
+            3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح'],
+        ]);
+        $this->applyPrepared($p);
+        $publisher = app(SharedMarkPublication::class);
+        $r = $publisher->preview($p[1], $p[4]);
+        $publisher->approve($p[1], $r, CompletionData::hash($r), $r['expected_revision'], (string) Str::uuid());
+        $this->assertSame(1, DB::table('student_course_results')->where('student_course_registration_id', 1)->value('result_status_id'));
+        $grade = app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1);
+        $this->assertSame(0.0, $grade['gpa']);
+        $this->assertSame(3, $grade['total_included_credit_hours']);
+        $this->assertSame(3, app(GradeService::class)->getTranscript(Student::findOrFail(1))['summary']['total_passed_credit_hours']);
+    }
+
     public function test_historical_shared_replacement_new_registration_is_completed_on_closed_historical_offering_and_current_registration_stays(): void
     {
         DB::table('academic_years')->insert(['academic_year_id' => 2, 'year_name' => '2024-2025', 'is_current' => false, 'is_active' => true]);
@@ -238,6 +257,23 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
             '--confirm' => 'import-reviewed-results-leave-held-rows', '--output' => $output])->assertExitCode(0);
         $this->assertFileExists($output);
         $this->assertSame(0, $s->status($actor, $id)['official_approvals_created']);
+    }
+
+    public function test_historical_shared_replacement_first_live_read_is_read_only_and_refuses_missing_target_schema(): void
+    {
+        $p = $this->prepared();
+        $args = ['mode' => 'live', '--actor' => '1', '--source' => $p[5][0]['path'], '--source-hash' => $p[5][0]['sha256'], '--workbook' => $p[6]];
+        $logs = DB::table('user_activity_logs')->count();
+        $out = $this->path('-first-live-read.json');
+        $this->artisan('transcript-replacement:review-marks', $args + ['--output' => $out])->assertExitCode(0);
+        $this->assertFileExists($out);
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame(0, DB::table('student_course_results')->count());
+        Schema::drop(HistoricalExamSchema::OUTCOMES); // Synthetic empty test table, never an operator command.
+        $blocked = $this->path('-blocked-live-read.json');
+        $this->artisan('transcript-replacement:review-marks', $args + ['--output' => $blocked])->assertExitCode(1);
+        $this->assertFileDoesNotExist($blocked);
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
     }
 
     public function test_historical_shared_replacement_explicit_approval_requires_all_roster_and_is_idempotent_without_rewriting_marks(): void

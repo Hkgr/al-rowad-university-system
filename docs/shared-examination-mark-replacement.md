@@ -274,6 +274,55 @@ explicitly held physics row to force a complete import.
 ## Verification
 
 See [the de-identified evidence](evidence/shared-examination-mark-replacement-20261204.json).
+
+Actual final checks on PHP **8.4.14** and isolated **11.4.9-MariaDB**:
+
+| Check | Actual result |
+| --- | --- |
+| Affected PHPUnit suites | 290 tests / 7,250 assertions passed. Focused new cases: 29 / 190. |
+| Full old-inventory reset | 7,911 result rows, 3,590 component rows, 7,925 registrations; 11 checks passed, including independent connections and unchanged identities. |
+| Installed-schema/import/approval/concurrency | 26 MariaDB checks passed, including unknown FK protection, metadata-lock validation and the readable-roster guard. |
+| Full-size actual CLI apply | 14,189 synthetic outcomes on 900 students, 16 subjects, 64 offering contexts and two years; 9,089 existing registrations retained and 5,100 historical registrations created. 1,891.186 s, 1,246,081 SQL queries. |
+| Peak memory | CLI apply **790,626,304 bytes (~754 MiB)** with `memory_limit=2048M`; source 15,929,728 bytes, review 26,012,215 bytes. |
+| Recovery and verification | Original persisted import UUID, review hash and original revision reused after interruption; actual CLI status, verify, exact replay and separate explicit approval/verification passed. Replay added no result, work, credit, registration or audit rows. Complete recovery pipeline: 1,946.827 s. |
+| Preserved content | 17 recorded-baseline checks passed, including full student/course/plan fingerprints and the 9,089 old registration identities, dates, status and pins. Approval changed only through its separate audited action; no activity marks or announcement dates invented. |
+| Other checks | Changed-file PHP syntax, new-file/helper Pint, Composer validation/platform requirements, Bash syntax and diff checks passed. |
+
+The original attached full-size process stopped before commit after its last
+14,000-action progress record. Inspection found zero committed work/results/
+credits and the original revision unchanged. Its exact termination cause is not
+established; it is **not** reported as a successful run. Recovery used a separate
+hidden local test controller with persistent stdout/stderr and the **same**
+import operation/artifacts. The full actual-command run then completed. A
+deliberate earlier 100-action exception also proved full transaction rollback.
+No memory limit was raised above 2 GiB.
+
+The source-policy exception tests include both a high numeric mark recorded as
+failed and a below-normal-minimum source pass: preserve source status and credits
+without inventing grade points or changing the general bands. Cache zero without
+a numeric sitting remains missing examination evidence.
+
+One unrelated operational-source contract failed with three text diagnostics;
+the identical diagnostics were reproduced on clean base `1b884888`. Four compact
+legacy PHP files have the same Pint fixers on that clean base; they were not
+broadly reformatted. This is not a claim that every repository-wide test/lint
+check passes. No frontend build/browser/PDF acceptance was performed for this
+backend-only increment. MariaDB 10.11 and current live data readiness remain
+unverified. Synthetic success does not resolve the real snapshot's held rows.
+
+For reproducible isolated tests, `tests/Support/experimental_marks_mariadb.php`
+requires a fresh `codex_shared_catalogue_marks_*` database, an existing private
+output directory, testing environment and the dedicated local port **33097**.
+`run` checks reset, `import-run` checks installed-package/concurrency behavior,
+and `import-scale` generates the synthetic full-size case. For a stopped,
+not-yet-published synthetic scale only, `import-scale-recover` takes
+`MARK_IMPORT_SCALE_ORIGINAL` pointing to its immutable original artifacts and a
+**fresh separate** `MARK_RESET_TEST_OUTPUT`. It reads status and verifies reset/
+the original revision before one explicit original apply. It never substitutes
+an import UUID or overrides a revision. These are test harnesses, **not server
+recovery commands for real data**. Worker output includes persistent diagnostic
+and memory/query metric files. No university SQL dump is imported.
+
 Private source/review files contain student identifiers and must stay outside
 Git and public web storage. Exact old hashes, raw sources, encrypted keys and
 real SQL dumps are not PR attachments. Only synthetic tests and aggregate evidence

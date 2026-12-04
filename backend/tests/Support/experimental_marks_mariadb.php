@@ -46,7 +46,30 @@ if (DB::getDatabaseName() !== $database || DB::getDriverName() !== 'mysql' || ! 
 if (in_array($mode, ['worker', 'worker-import'], true)) {
     $arguments = json_decode(file_get_contents($output.'/'.$argv[2]), true, flags: JSON_THROW_ON_ERROR);
     $arguments['--output'] = $output.'/'.$argv[3];
+    $workerStart = microtime(true);
+    $workerQueries = 0;
+    $workerDatabaseMs = 0.0;
+    $workerRows = 0;
+    $workerCompleted = false;
+    DB::listen(function ($q) use (&$workerQueries, &$workerDatabaseMs, &$workerRows, $workerStart, $output) {
+        $workerQueries++;
+        $workerDatabaseMs += $q->time;
+        if (str_starts_with(strtolower($q->sql), 'insert into `historical_exam_outcomes`') && ++$workerRows % 500 === 0) {
+            file_put_contents($output.'/worker-progress.ndjson', CompletionData::json(['uncommitted_rows' => $workerRows,
+                'elapsed_seconds' => round(microtime(true) - $workerStart, 3), 'queries' => $workerQueries,
+                'php_peak_bytes' => memory_get_peak_usage(true)])."\n", FILE_APPEND);
+        }
+    });
+    register_shutdown_function(function () use (&$workerQueries, &$workerDatabaseMs, &$workerRows, &$workerCompleted, $workerStart, $output, $argv) {
+        $error = error_get_last();
+        $fatal = $error && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true) ? $error : null;
+        CompletionFiles::write($output.'/'.$argv[3].'.metrics.json', ['completed' => $workerCompleted, 'fatal' => $fatal,
+            'queries' => $workerQueries, 'database_milliseconds' => round($workerDatabaseMs, 3),
+            'uncommitted_action_count_observed' => $workerRows, 'elapsed_seconds' => round(microtime(true) - $workerStart, 3),
+            'php_peak_bytes' => memory_get_peak_usage(true), 'memory_limit' => ini_get('memory_limit')]);
+    });
     $code = Artisan::call($mode === 'worker' ? 'transcript-replacement:marks' : 'transcript-replacement:import-marks', $arguments);
+    $workerCompleted = true;
     echo Artisan::output();
     exit($code);
 }
@@ -56,6 +79,10 @@ if ($mode === 'import-run') {
 }
 if ($mode === 'import-scale') {
     require __DIR__.'/shared_marks_maria_scale.php';
+    exit;
+}
+if ($mode === 'import-scale-recover') {
+    require __DIR__.'/shared_marks_maria_scale_recovery.php';
     exit;
 }
 if ($mode !== 'run') {
