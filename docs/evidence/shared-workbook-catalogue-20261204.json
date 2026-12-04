@@ -1,0 +1,44 @@
+{
+  "scope": "source preparation and guarded catalogue correction; not mark replacement",
+  "php_version": "8.4.14",
+  "mariadb_version_executed": "11.4.9-MariaDB",
+  "mariadb_10_11_executed": false,
+  "focused": {"passed": 43, "assertions": 315},
+  "isolated_mariadb": {
+    "synthetic_only": true,
+    "passed_checks": 25,
+    "elapsed_seconds": 7.623,
+    "php_peak_bytes": 33554432,
+    "independent_worker_connections": 2,
+    "verified": ["package installation and reapplication", "known D05 compatibility", "unknown/no-op definitions rejected without replacement", "persisted workbook/source/review through actual command", "read-only preview", "ordinary guards retained", "injected history fault fully rolled back", "registration race rejects stale review", "same UUID produces one write and exact replay", "status and verification", "no audit duplication", "source files unchanged", "new origin retains NULL contact hours"]
+  },
+  "real_source_read_only": {
+    "marks_observations": 14189,
+    "dated_selected": 14174,
+    "included_2025_2026": 8044,
+    "unknown_year_held": 15,
+    "plan_rows": 683,
+    "choice_positions_not_origins": 21,
+    "plan_subject_blockers": 0,
+    "proposed_distinct_changes": 17,
+    "credit_changes": 7,
+    "text_changes": 9,
+    "new_historical_origins": 1,
+    "lab_observations_reusing_existing_programming_origins": 13,
+    "source_prepare_php_peak_bytes": 188743680,
+    "offline_command_php_peak_bytes": 616562688,
+    "offline_command_limit_mib": 768,
+    "sql_imported": false,
+    "live_authorization_or_apply": false
+  },
+  "affected_existing_suite": {
+    "passed": 20,
+    "failed": 2,
+    "base_reproduction": "7ccd6fb5488f2031da2c103315bf3bb9cec82a3c",
+    "inherited_diagnostics": ["listing query bound: 143 exceeds 94", "MySQL-grammar fixture lacks user_roles.assigned_at"],
+    "broader_batch_interrupted_seconds": 530.870,
+    "full_discovery_blocker": "Existing AcademicCalendarPhase5OccurrenceResponseTest::result overrides final PHPUnit method"
+  },
+  "static_contracts_passed": ["scientific course management", "scientific programme workspace", "student transcript export unification"],
+  "limits": ["Full real schema/dump not installed", "Full academic regression batch incomplete", "No production connection or academic application", "No marks reset/import, curriculum publication or student reassignment", "No browser/PDF acceptance performed"]
+}
