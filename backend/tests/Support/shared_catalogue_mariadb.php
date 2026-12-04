@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\SharedCatalogueFixture;
+use Tests\Support\SharedCatalogueTitleFixture;
 use Tests\Support\TranscriptReplacementFixture;
 
 $database = getenv('SHARED_CATALOGUE_TEST_DATABASE') ?: '';
@@ -109,6 +110,11 @@ $check($exit === 0, 'real_command_persisted_source_preview:'.Artisan::output());
 $review = $options('review.json');
 $check($review['blockers'] === [], 'live_review_no_blockers');
 $check(DB::table('user_activity_logs')->count() === 0, 'preview_no_writes');
+$priorReview = $review;
+unset($priorReview['title_decisions_profile'], $priorReview['proposal']['title_decisions_profile'], $priorReview['proposal']['title_decisions']);
+$rejected(fn () => app(SharedCatalogueService::class)->apply(User::findOrFail(1), $source, $priorReview,
+    CompletionData::hash($priorReview), $priorReview['expected_revision'], (string) Str::uuid()), 'shared_catalogue_review_changed');
+$check(DB::table('user_activity_logs')->count() === 0, 'old_unexecuted_review_rejected_without_receipt');
 $args = $base + ['action' => 'apply', '--review' => $directory.'/review.json', '--review-hash' => CompletionData::hash($review),
     '--expected-revision' => $review['expected_revision'], '--operation-id' => (string) Str::uuid(), '--confirm' => 'apply-catalogue-only'];
 // Failure after the credit change must roll back the credit, epoch, permit and all receipts/history.
@@ -179,6 +185,29 @@ $origin = DB::table('courses')->where('course_code', 'SYN-NEW')->first();
 $check($origin && $origin->theoretical_hours === null && $origin->practical_hours === null
     && DB::table('program_courses')->count() === 1 && count($created['changes']) === 1, 'source_origin_null_contact_hours_no_membership_copy');
 $check($service->verify($actor, $newId)['status'] === 'VERIFIED', 'new_origin_verify');
+// Approved spelling exceptions operate with the existing installed SQL package.
+SharedCatalogueTitleFixture::seed();
+$titleSource = SharedCatalogueTitleFixture::source();
+$titleSource['curriculum'][0]['cells']['G']['value'] = '4'; // Keep the separately tested programming credit correction.
+$titleSource['curriculum'][0]['row_hash'] = CompletionData::hash($titleSource['curriculum'][0]['cells']);
+$titleReview = $service->preview($actor, $titleSource);
+$titleId = (string) Str::uuid();
+$check($titleReview['blockers'] === [] && count($titleReview['proposal']['title_decisions']) === 3
+    && count($titleReview['proposal']['changes']) === 1, 'title_decisions_preserve_two_no_ops');
+$titleResult = $service->apply($actor, $titleSource, $titleReview, CompletionData::hash($titleReview), $titleReview['expected_revision'], $titleId);
+$check(DB::table('courses')->where('course_id', 864)->value('course_name') === 'منشآت بيتون مسلح (1)'
+    && DB::table('courses')->where('course_id', 872)->value('course_name') === 'هندسة الأساسات (1)'
+    && DB::table('courses')->where('course_id', 875)->value('course_name') === 'هندسة الأساسات (2)', 'approved_titles_saved_exactly');
+$check(count($titleResult['changes']) === 1 && count($titleResult['approved_title_decisions']) === 3
+    && $titleResult['changes'][0]['before']['course_name'] === 'منشأت بيتون مسلح (1)'
+    && $titleResult['changes'][0]['after']['course_name'] === 'منشآت بيتون مسلح (1)', 'title_audit_records_approval_and_actual_diff');
+$check(DB::table('courses')->whereIn('course_id', [864, 872, 875])->where('credit_hours', 3)->where('theoretical_hours', 2)->where('practical_hours', 2)->count() === 3
+    && DB::table('student_course_results')->value('final_mark') === '73.00', 'title_correction_keeps_hours_and_marks');
+$titleLogCount = DB::table('user_activity_logs')->count();
+$check($titleResult === $service->apply($actor, $titleSource, $titleReview, CompletionData::hash($titleReview), $titleReview['expected_revision'], $titleId)
+    && DB::table('user_activity_logs')->count() === $titleLogCount && $service->verify($actor, $titleId)['status'] === 'VERIFIED', 'title_replay_and_verify_no_duplicate');
+$protection->assertReady();
+$check(true, 'existing_protection_unchanged_after_title_approval');
 $rejected(fn () => SharedCatalogueFixture::executePackage($scripts['03_rollback.sql']), 'shared_catalogue_rollback_refused_preserve_history');
 $version = DB::selectOne('SELECT VERSION() version')->version;
 $report = ['server_version' => $version, 'php_version' => PHP_VERSION, 'synthetic_only' => true, 'checks' => $checks,

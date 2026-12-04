@@ -85,6 +85,8 @@ final class SharedCatalogue extends Command
                 'content_hash' => CompletionData::hash($result), 'expected_revision' => $result['expected_revision'] ?? null,
                 'changes' => count($result['changes'] ?? $result['proposal']['changes'] ?? []),
                 'blocked_rows' => $result['blocked_rows'] ?? $result['proposal']['blocked_rows'] ?? null,
+                'title_decisions_profile' => $result['title_decisions_profile'] ?? null,
+                'approved_title_rows' => count($result['proposal']['title_decisions'] ?? $result['approved_title_decisions'] ?? []),
                 'blockers' => $result['blockers'] ?? [], 'php_peak_bytes' => memory_get_peak_usage(true)]));
 
             return self::SUCCESS;

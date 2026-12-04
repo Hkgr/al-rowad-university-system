@@ -45,6 +45,7 @@ final class SharedCatalogueService
 
             return CompletionData::canonical(['contract' => self::REVIEW, 'actor_id' => (int) $actor->getKey(),
                 'authority' => SharedExamWorkbookSource::AUTHORITY, 'profile' => SharedCatalogueProjection::PROFILE,
+                'title_decisions_profile' => SharedCatalogueTitleDecisions::PROFILE,
                 'bundle_hash' => CompletionData::hash($bundle), 'expected_revision' => $this->catalogue->revision(),
                 'proposal' => $proposal, 'history' => $this->history(), 'blockers' => $blockers,
                 'status' => $blockers === [] ? 'REVIEW_REQUIRED' : 'BLOCKED', 'database_writes' => false,
@@ -92,7 +93,8 @@ final class SharedCatalogueService
             DB::table('courses')->whereIn('course_id', $ids)->orderBy('course_id')->lockForUpdate()->get();
             $this->receipts->put($actor, 'shared_catalogue_start', $id, $intent);
             $start = $this->log($actor, 'started', $intent + ['operation_id' => $id,
-                'authority' => SharedExamWorkbookSource::AUTHORITY, 'profile' => SharedCatalogueProjection::PROFILE]);
+                'authority' => SharedExamWorkbookSource::AUTHORITY, 'profile' => SharedCatalogueProjection::PROFILE,
+                'title_decisions_profile' => SharedCatalogueTitleDecisions::PROFILE]);
             $changes = [];
             foreach ($current['proposal']['changes'] as $change) {
                 if ($change['action'] === 'CREATE_ORIGIN') {
@@ -126,13 +128,16 @@ final class SharedCatalogueService
                 $changes[] = ['course_id' => $courseId, 'before' => $change['target'] ?? null,
                     'after' => $this->projection->fields((array) DB::table('courses')->where('course_id', $courseId)->first()),
                     'source_references' => $change['source_references'], 'source_code' => $change['source_code'],
-                    'source_row_hash' => $change['source_row_hash'], 'action' => $change['action']];
+                    'source_row_hash' => $change['source_row_hash'], 'action' => $change['action'],
+                    'approved_title_decision' => $change['approved_title_decision'] ?? null];
             }
             $afterHistory = $this->history();
             if (! hash_equals(CompletionData::hash($current['history']), CompletionData::hash($afterHistory))) {
                 $this->fail('shared_catalogue_history_changed');
             }
             $result = CompletionData::canonical(['operation_id' => $id, 'changed' => $changes !== [], 'changes' => $changes, 'history' => $afterHistory,
+                'title_decisions_profile' => SharedCatalogueTitleDecisions::PROFILE,
+                'approved_title_decisions' => $current['proposal']['title_decisions'],
                 'revision_before' => $expected, 'revision_after' => $this->catalogue->revision(), 'status' => 'CATALOGUE_CORRECTED',
                 'marks_imported' => false, 'memberships_replaced' => false]);
             $this->log($actor, 'result', ['operation_id' => $id, 'bundle_hash' => $intent['bundle_hash'], 'review_hash' => $reviewHash]);
