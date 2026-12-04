@@ -20,6 +20,10 @@ final class IncompleteOutcomeGuard
     public static function installed(): bool { return Schema::hasTable(self::CASES) || Schema::hasTable(self::EVENTS); }
     public static function ready(): bool
     {
+        return TransactionSchemaProof::check(self::class, [self::CASES,self::EVENTS,'student_course_results'], self::definitionsReady(...));
+    }
+    private static function definitionsReady(): bool
+    {
         $basic = Schema::hasColumns(self::CASES, ['incomplete_case_id', 'student_course_registration_id', 'student_course_result_id',
             'student_id', 'course_id', 'academic_year_id', 'semester_id', 'reason', 'requirements', 'granted_at', 'granted_by_user_id',
             'deadline_at', 'deadline_source', 'calendar_snapshot', 'expiry_outcome', 'state', 'revision', 'outcome_snapshot', 'settled_at', 'created_at', 'updated_at'])

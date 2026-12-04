@@ -1,0 +1,145 @@
+<?php
+
+namespace App\Support;
+
+use App\Services\HistoricalExams\ExamProjection;
+use App\Services\StudentCompletion\CompletionData;
+use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use Illuminate\Support\Facades\DB;
+
+/** Explicit, individually evidenced source exceptions. Does not change the default grading policy. */
+final class SharedExaminationOutcome
+{
+    public const CONTRACT = 'shared-examination-approved-outcome.v2';
+
+    public const AUTHORITY = 'user-approved-database2-outcomes-with-source-exceptions.2026-12-04.v1';
+
+    public static function evidence(array $intent, string $bundleHash, string $reviewHash, int $status): array
+    {
+        return CompletionData::canonical(['contract' => self::CONTRACT, 'authority' => self::AUTHORITY,
+            'source_authority' => SharedExamWorkbookSource::AUTHORITY, 'bundle_hash' => $bundleHash, 'review_hash' => $reviewHash,
+            'source_reference' => $intent['source_reference'], 'source_row_hash' => $intent['source_row_hash'],
+            'source_values' => $intent['source_values'], 'context' => $intent['context'], 'target' => $intent['target'],
+            'total_cents' => $intent['total_cents'], 'coursework_cents' => $intent['coursework_cents'],
+            'examination_cents' => $intent['examination_cents'], 'canonical_outcome' => $intent['outcome'], 'result_status_id' => $status,
+            'examination_evidence' => $intent['examination_evidence'],
+            'ordinary_policy_recalculation' => false, 'activities_invented' => false,
+            'legacy_coursework_total' => 'required_legacy_metadata_not_missing_source_coursework',
+            'source_exception' => 'retain_source_total_and_pass_fail_without_changing_global_minima']);
+    }
+
+    public static function valid(array $e, array $snapshot, array $offering): bool
+    {
+        if (($e['contract'] ?? null) !== self::CONTRACT || ($e['authority'] ?? null) !== self::AUTHORITY
+            || ($e['source_authority'] ?? null) !== SharedExamWorkbookSource::AUTHORITY
+            || ($e['ordinary_policy_recalculation'] ?? null) !== false || ($e['activities_invented'] ?? null) !== false
+            || ! in_array($e['canonical_outcome'] ?? null, ['passed', 'failed'], true)
+            || ! is_int($e['total_cents'] ?? null) || $e['total_cents'] < 0 || $e['total_cents'] > 10000
+            || count($snapshot['results'] ?? []) !== 1) {
+            return false;
+        }
+        foreach (['bundle_hash', 'review_hash', 'source_row_hash'] as $field) {
+            if (! preg_match('/^[a-f0-9]{64}$/D', $e[$field] ?? '')) {
+                return false;
+            }
+        }
+        $ref = $e['source_reference'] ?? [];
+        if (($ref['sheet'] ?? null) !== SharedExamWorkbookSource::MARKS_SHEET || ! is_int($ref['row'] ?? null) || $ref['row'] < 2
+            || ! preg_match('/^[a-f0-9]{64}$/D', $ref['workbook_sha256'] ?? '')) {
+            return false;
+        }
+        foreach ($snapshot['marks'] ?? [] as $mark) {
+            if ($mark['mark'] !== null) {
+                return false;
+            }
+        }
+        $number = fn ($v) => ExamProjection::cents($v);
+        if ($number($e['source_values']['total'] ?? null) !== $e['total_cents']) {
+            return false;
+        }
+        $status = match (CompletionData::text($e['source_values']['outcome'] ?? null)) {
+            'ناجح' => 'passed', 'راسب' => 'failed', default => null,
+        };
+        if ($status !== $e['canonical_outcome']) {
+            return false;
+        }
+        foreach (['coursework_cents' => 'coursework'] as $key => $field) {
+            if (! array_key_exists($key, $e) || $number($e['source_values'][$field] ?? null) !== $e[$key]
+                || ($e[$key] !== null && (! is_int($e[$key]) || $e[$key] > 10000))) {
+                return false;
+            }
+        }
+        $examination = self::inspectExamination($e['source_values']);
+        if ($examination['blocker'] !== null || $examination['mark_cents'] !== ($e['examination_cents'] ?? null)
+            || $examination['basis'] !== ($e['examination_evidence'] ?? null)) {
+            return false;
+        }
+        $r = $snapshot['results'][0];
+        $registration = $snapshot['registration'];
+        foreach (['course_id', 'academic_program_id', 'academic_year_id', 'semester_id'] as $field) {
+            if (! isset($offering[$field], $e['context'][$field]) || (int) $offering[$field] !== $e['context'][$field]) {
+                return false;
+            }
+        }
+
+        return $number($r['final_mark']) === $e['total_cents'] && ! (bool) $r['is_deprived']
+            && (int) $r['result_status_id'] === $e['result_status_id'] && $r['theoretical_total'] === null && $r['practical_total'] === null
+            && (int) $registration['student_id'] === $e['context']['student_id']
+            && (int) $registration['result_status_id'] === $e['result_status_id']
+            && ($snapshot['applicable_credit_evidence']['credit_hours'] ?? null) !== null
+            && (int) $snapshot['applicable_credit_evidence']['credit_hours'] === $e['target']['credit_hours']
+            && $snapshot['applicable_credit_evidence']['basis'] === 'reviewed_shared_source_plan'
+            && $snapshot['applicable_credit_evidence']['source_hash'] === $ref['workbook_sha256'];
+    }
+
+    public static function summary(array $e): array
+    {
+        return ['kind' => self::CONTRACT, 'coursework_mark' => $e['coursework_cents'] === null ? null : $e['coursework_cents'] / 100,
+            'coursework_max' => null, 'examination_mark' => $e['examination_cents'] === null ? null : $e['examination_cents'] / 100,
+            'examination_max' => null]; // Source maxima are not invented as 40/60, and private provenance is excluded.
+    }
+
+    /** A MAX cache of zero is not an observed zero when every source sitting is blank or symbolic. */
+    public static function inspectExamination(array $values): array
+    {
+        $marks = [];
+        foreach ($values['examinations'] ?? [] as $value) {
+            $number = ExamProjection::cents($value);
+            if ($number !== null && $number > 10000) {
+                return ['mark_cents' => null, 'basis' => 'invalid_source_sitting', 'blocker' => 'source_examination_mark_out_of_range'];
+            }
+            if ($number !== null) {
+                $marks[] = $number;
+            }
+        }
+        if ($marks === []) {
+            return ['mark_cents' => null, 'basis' => 'no_numeric_sitting_cache_not_an_observed_mark', 'blocker' => null];
+        }
+        $cache = ExamProjection::cents($values['selected_examination_cache'] ?? null);
+        if ($cache !== max($marks)) {
+            return ['mark_cents' => null, 'basis' => 'source_cache_conflicts_with_sittings', 'blocker' => 'source_selected_examination_cache_conflicts_with_sittings'];
+        }
+
+        return ['mark_cents' => $cache, 'basis' => 'recorded_numeric_sitting_matches_selected_cache', 'blocker' => null];
+    }
+
+    public static function eligibilitySql(string $registration, string $final, string $status): string
+    {
+        $j = fn ($path) => DB::getDriverName() === 'sqlite' ? "json_extract(hso.after_values,'$.shared_source_outcome.$path')"
+            : "JSON_UNQUOTE(JSON_EXTRACT(hso.after_values,'$.shared_source_outcome.$path'))";
+
+        return 'EXISTS (SELECT 1 FROM '.HistoricalExamSchema::OUTCOMES." hso WHERE hso.student_course_registration_id=$registration"
+            .' AND hso.revision=(SELECT MAX(last_hso.revision) FROM '.HistoricalExamSchema::OUTCOMES." last_hso WHERE last_hso.student_course_registration_id=$registration)"
+            .' AND '.$j('contract')."='".self::CONTRACT."' AND ".$j('authority')."='".self::AUTHORITY."'"
+            .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."'"
+            .' AND '.$j('canonical_outcome')."=$status AND $status IN ('passed','failed')"
+            .' AND CAST('.$j('total_cents')." AS DECIMAL(12,0))=ROUND($final*100)"
+            .' AND CAST('.$j('total_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'
+            ." AND EXISTS(SELECT 1 FROM student_course_registrations hsr JOIN course_offerings hsoff ON hsoff.course_offering_id=hsr.course_offering_id WHERE hsr.student_course_registration_id=$registration"
+            .' AND hsoff.course_id=CAST('.$j('context.course_id').' AS DECIMAL(12,0))'
+            .' AND hsoff.academic_program_id=CAST('.$j('context.academic_program_id').' AS DECIMAL(12,0))'
+            .' AND hsoff.academic_year_id=CAST('.$j('context.academic_year_id').' AS DECIMAL(12,0))'
+            .' AND hsoff.semester_id=CAST('.$j('context.semester_id').' AS DECIMAL(12,0)))'
+            ." AND NOT EXISTS(SELECT 1 FROM student_grade_components hsm WHERE hsm.student_course_registration_id=$registration AND hsm.mark IS NOT NULL))";
+    }
+}

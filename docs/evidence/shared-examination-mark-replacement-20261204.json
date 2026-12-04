@@ -1,0 +1,70 @@
+{
+  "scope": "Two-stage experimental mark reset and reviewed database-2 import",
+  "base_sha": "1b8848881867d68ba412a99ce24a4a7fe41016c1",
+  "production_connection_or_apply": false,
+  "private_sources_committed": false,
+  "new_sql_or_migration": false,
+  "runtime": { "php": "8.4.14", "mariadb": "11.4.9-MariaDB", "memory_limit": "2048M", "data": "synthetic fixtures only" },
+  "source_snapshot_review": {
+    "basis": "Unchanged SQL parsed as text only; predates the user's 15 live catalogue corrections. NOT live readiness or apply authority.",
+    "observations": 14189,
+    "selected_context_candidates": 11860,
+    "held_observations": 2099,
+    "retained_duplicate_observations": 230,
+    "candidate_new_historical_registrations": 5100,
+    "numeric_totals_without_numeric_examination_sitting": 1200,
+    "conflicting_numeric_examination_caches": 0
+  },
+  "verification": {
+    "focused_final": { "tests": 27, "assertions": 177, "result": "PASS" },
+    "affected_batch_checkpoint": { "tests": 286, "assertions": 7230, "result": "PASS; final rerun pending" },
+    "symbols_manual_and_contracts": { "tests": 131, "passed": 130, "failed": 1, "assertions": 1740 },
+    "real_mariadb_reset": {
+      "checks": 11, "result": "PASS", "experimental_result_rows": 7911, "component_rows": 3590, "registrations": 7925,
+      "independent_connections": 2, "elapsed_seconds": 52.99, "apply_and_replay_seconds": 11.942,
+      "php_worker_peak_bytes": [109051904, 69206016], "private_before_image_bytes": 6336161
+    },
+    "real_mariadb_import_checkpoint": { "checks": 25, "result": "PASS; final readable-roster regression rerun pending", "independent_connections": 2 },
+    "full_size_import": {
+      "status": "RUNNING_NOT_YET_PASSED",
+      "synthetic_observations": 14189, "students": 900, "courses": 16, "years": 2, "semesters_per_year": 2,
+      "intended_new_registrations": 5100,
+      "acceptance_is_pending": true
+    },
+    "syntax_changed_php_files": "PASS at checkpoint; final repeat pending",
+    "composer_validate_and_platform_requirements": "PASS",
+    "bash_syntax": "PASS",
+    "pint_new_files_and_context_helpers": "PASS",
+    "git_diff_check": "PASS at checkpoint; final repeat pending"
+  },
+  "inherited_diagnostics": {
+    "operational_source_of_truth_contract": {
+      "clean_base_reproduced": true,
+      "messages": [
+        "Dean page is missing the authoritative actual-term section.",
+        "Dean page must render the unified actual-term rows.",
+        "Manual Add must explain that the draft is not saved."
+      ],
+      "unrelated_frontend_unchanged": true
+    },
+    "existing_compact_php_style": {
+      "clean_base_reproduced_same_fixers": true,
+      "files": ["HistoricalExamWorkService.php", "HistoricalExamSchema.php", "HistoricalOutcomeGuard.php", "IncompleteOutcomeGuard.php"],
+      "broad_reformat_not_performed": true
+    }
+  },
+  "performance_limits": [
+    "Initial 14,189-new-student diagnostic preview: 721,200 queries, 981.367 wall seconds; interrupted before import.",
+    "Root bulk read reduced that same preview to 96,934 queries, 165.857 wall seconds, PHP peak 408,944,640 bytes.",
+    "That worst-distribution run was interrupted after 500 uncommitted actions; actual database inspection confirmed no committed work/results. It is not a full-size success.",
+    "A separate run had 2,079 wall seconds in reset metadata inspection while an unrelated in-memory test simultaneously recorded 2,042 seconds. Attribution of that entire stall to application SQL is not established.",
+    "Reset metadata reads were reduced from 663 to 85 queries before adding target-schema validation; unknown dependent-FK rejection remains tested.",
+    "Preview now uses the existing readable roster guard once per offering. Mutation materialization retains canonical write guards. Final full-size figures are pending."
+  ],
+  "unexecuted": [
+    "MariaDB 10.11 verification; the only locally installed server is 11.4.9.",
+    "Current production/live readiness, actual reset, real source import or approval.",
+    "Browser, responsive layout and actual PDF opening; no frontend change or visual acceptance claimed.",
+    "Unrestricted repository-wide PHPUnit discovery; explicit affected suites were used."
+  ]
+}

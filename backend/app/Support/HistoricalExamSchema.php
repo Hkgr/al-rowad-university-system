@@ -95,6 +95,11 @@ final class HistoricalExamSchema
 
     public static function ready(): bool
     {
+        return TransactionSchemaProof::check(self::class, array_keys(self::columns()), self::definitionsReady(...));
+    }
+
+    private static function definitionsReady(): bool
+    {
         foreach (self::columns() as $table => $columns) if (! Schema::hasColumns($table, array_keys($columns))) return false;
         return DB::getDriverName() !== 'mysql' || DB::select(self::issuesSql(true).' LIMIT 1') === [];
     }

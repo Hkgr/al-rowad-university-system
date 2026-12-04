@@ -34,6 +34,7 @@ final class HistoricalOutcomeGuard
         $credits=DB::table(HistoricalExamSchema::CREDITS)->whereIn('student_course_registration_id',$ids)->orderBy('revision')->get()->keyBy('student_course_registration_id');
         $statuses=DB::table('registration_statuses')->whereIn('registration_status_id',$owned->pluck('registration_status_id'))->pluck('status_code','registration_status_id');
         $definitions = DB::table('grade_components')->whereIn('course_offering_id', $owned->pluck('course_offering_id'))->pluck('course_offering_id')->flip();
+        $offerings = DB::table('course_offerings')->whereIn('course_offering_id', $owned->pluck('course_offering_id'))->get()->keyBy('course_offering_id');
         if(IncompleteOutcomeGuard::installed()) {
             IncompleteOutcomeGuard::assertReady();
             if(DB::table(IncompleteOutcomeGuard::CASES)->whereIn('student_course_registration_id',$ids)->exists())self::readConflict();
@@ -48,7 +49,9 @@ final class HistoricalOutcomeGuard
                 ||!hash_equals(CompletionData::hash($expected),CompletionData::hash($actual))
                 ||($r->relationLoaded('studentCourseResult')&&!hash_equals(CompletionData::hash($r->getRelation('studentCourseResult')?->getAttributes()),CompletionData::hash($resultRows[0]??null))))self::readConflict();
             if (isset($stored['assessment_representation']) && ($definitions->has($r->course_offering_id) || !HistoricalAggregateAssessment::valid($stored['assessment_representation'], $actual))) self::readConflict();
-            $r->setRelation('historicalAggregateSummary', isset($stored['assessment_representation']) ? HistoricalAggregateAssessment::summary($stored['assessment_representation']) : null);
+            if (isset($stored['shared_source_outcome']) && !SharedExaminationOutcome::valid($stored['shared_source_outcome'], $actual, (array)$offerings->get($r->course_offering_id))) self::readConflict();
+            $r->setRelation('historicalAggregateSummary', isset($stored['shared_source_outcome']) ? SharedExaminationOutcome::summary($stored['shared_source_outcome'])
+                : (isset($stored['assessment_representation']) ? HistoricalAggregateAssessment::summary($stored['assessment_representation']) : null));
         }
     }
 
@@ -85,6 +88,8 @@ final class HistoricalOutcomeGuard
         }
         if (isset($stored['assessment_representation']) && (DB::table('grade_components')->where('course_offering_id', $r->course_offering_id)->exists()
             || !HistoricalAggregateAssessment::valid($stored['assessment_representation'], $actual))) self::readConflict();
+        if (isset($stored['shared_source_outcome']) && !SharedExaminationOutcome::valid($stored['shared_source_outcome'], $actual,
+            (array)DB::table('course_offerings')->where('course_offering_id',$r->course_offering_id)->first())) self::readConflict();
         return true;
     }
 
@@ -94,6 +99,10 @@ final class HistoricalOutcomeGuard
         $event = self::forRegistration($r);
         if (!$event) return null;
         $stored = json_decode($event->after_values, true, flags: JSON_THROW_ON_ERROR);
+        if (isset($stored['shared_source_outcome'])) {
+            self::preservesOutcome($r);
+            return SharedExaminationOutcome::summary($stored['shared_source_outcome']);
+        }
         if (!isset($stored['assessment_representation'])) return null;
         self::preservesOutcome($r);
         return HistoricalAggregateAssessment::summary($stored['assessment_representation']);
@@ -108,13 +117,14 @@ final class HistoricalOutcomeGuard
         $number = fn($path) => 'CAST('.$json($path).' AS DECIMAL(12,0))';
         $contract = $json('contract'); $outcome = $json('canonical_outcome'); $total = $number('total_cents');
         $j=$number('coursework_cents');$k=$number('examination_cents');$mt=$number('minima_cents.theoretical');$mp=$number('minima_cents.practical');$mf=$number('minima_cents.final');
-        return "EXISTS (SELECT 1 FROM ".HistoricalExamSchema::OUTCOMES." hao WHERE hao.student_course_registration_id={$registration} AND hao.revision=(SELECT MAX(last_hao.revision) FROM ".HistoricalExamSchema::OUTCOMES." last_hao WHERE last_hao.student_course_registration_id={$registration})"
+        $legacy = "EXISTS (SELECT 1 FROM ".HistoricalExamSchema::OUTCOMES." hao WHERE hao.student_course_registration_id={$registration} AND hao.revision=(SELECT MAX(last_hao.revision) FROM ".HistoricalExamSchema::OUTCOMES." last_hao WHERE last_hao.student_course_registration_id={$registration})"
             ." AND $contract='".HistoricalAggregateAssessment::CONTRACT."' AND $outcome={$status} AND $total=ROUND({$final}*100)"
             ." AND ".$json('profile')."='".\App\Services\HistoricalExams\ExamComponentMapping::PROFILE."' AND $mt BETWEEN 0 AND 6000 AND $mp BETWEEN 0 AND 4000 AND $mf BETWEEN 0 AND 10000"
             ." AND $outcome=CASE WHEN $j<$mp OR $k<$mt OR $total<$mf THEN 'failed' ELSE 'passed' END"
             ." AND ".$json('coursework_cents')."+".$json('examination_cents')."=$total AND ".$json('coursework_cents')." BETWEEN 0 AND 4000 AND ".$json('examination_cents')." BETWEEN 0 AND 6000"
             ." AND NOT EXISTS (SELECT 1 FROM student_grade_components ham WHERE ham.student_course_registration_id={$registration})"
             ." AND NOT EXISTS (SELECT 1 FROM grade_components had JOIN student_course_registrations har ON har.course_offering_id=had.course_offering_id WHERE har.student_course_registration_id={$registration}))";
+        return '('.$legacy.' OR '.SharedExaminationOutcome::eligibilitySql($registration,$final,$status).')';
     }
 
     /** Result/marks are exact; supported registered/completed transitions do not rewrite settlement ownership. */
