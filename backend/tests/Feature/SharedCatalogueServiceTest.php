@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Exceptions\AcademicCatalogException;
 use App\Models\User;
 use App\Services\StudentCompletion\CompletionData;
+use App\Services\StudentCompletion\CompletionReceipts;
 use App\Services\TranscriptReplacement\SharedCatalogueService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -117,5 +118,40 @@ final class SharedCatalogueServiceTest extends TestCase
         DB::table('account_statuses')->update(['status_code' => 'inactive']);
         $this->expectException(HttpException::class);
         app(SharedCatalogueService::class)->preview(User::find(1), SharedCatalogueProjectionTest::bundle());
+    }
+
+    public function test_unapplied_old_review_is_rejected_but_its_completed_receipt_remains_replayable(): void
+    {
+        $source = SharedCatalogueProjectionTest::bundle([['C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
+        $s = app(SharedCatalogueService::class);
+        $actor = User::find(1);
+        $old = $s->preview($actor, $source);
+        // Prior v4 review shape, persisted before the separate spelling-approval profile existed.
+        unset($old['title_decisions_profile'], $old['proposal']['title_decisions_profile'], $old['proposal']['title_decisions']);
+        $old = json_decode(CompletionData::json($old), true, flags: JSON_THROW_ON_ERROR);
+        $before = CompletionData::hash($old);
+        $id = (string) Str::uuid();
+        try {
+            $s->apply($actor, $source, $old, $before, $old['expected_revision'], $id);
+            $this->fail('An unexecuted review cannot inherit the new approved titles.');
+        } catch (AcademicCatalogException $e) {
+            $this->assertSame('shared_catalogue_review_changed', $e->errorCode);
+        }
+        $this->assertSame(0, DB::table('user_activity_logs')->count());
+        $this->assertSame($before, CompletionData::hash($old));
+
+        $savedResult = CompletionData::canonical(['operation_id' => $id, 'changed' => false, 'changes' => [],
+            'history' => $old['history'], 'revision_before' => $old['expected_revision'],
+            'revision_after' => $old['expected_revision'], 'status' => 'CATALOGUE_CORRECTED',
+            'marks_imported' => false, 'memberships_replaced' => false]);
+        app(CompletionReceipts::class)->put($actor, 'shared_catalogue_result', $id, [
+            'intent' => ['actor_id' => 1, 'bundle_hash' => CompletionData::hash($source), 'review_hash' => $before,
+                'expected_revision' => $old['expected_revision']], 'result' => $savedResult]);
+        DB::table('academic_catalog_control')->increment('revision');
+        $logCount = DB::table('user_activity_logs')->count();
+        $this->assertSame($savedResult, $s->apply($actor, $source, $old, $before, $old['expected_revision'], $id));
+        $this->assertSame($savedResult, $s->status($actor, $id));
+        $this->assertSame('VERIFIED', $s->verify($actor, $id)['status']);
+        $this->assertSame($logCount, DB::table('user_activity_logs')->count());
     }
 }

@@ -273,6 +273,14 @@ final class SharedCatalogueProjection
                 }
             }
             $result['candidates'] = array_map(fn ($c) => $this->fields($c), $named);
+            $titles = new SharedCatalogueTitleDecisions;
+            if ($title = $titles->forRow($row)) {
+                $result['approved_title_decision'] = count($named) === 1 ? $titles->resolve($row, $named[0]) : $title;
+                $result['blockers'] = [...$result['blockers'], ...$result['approved_title_decision']['blockers']];
+                if (count($named) !== 1) {
+                    $result['blockers'][] = 'approved_title_target_missing_or_ambiguous';
+                }
+            }
             if (count($named) === 1) {
                 $course = $named[0];
                 $result['target'] = $this->fields($course);
@@ -281,10 +289,15 @@ final class SharedCatalogueProjection
                 if ($textCorrection) {
                     $result['after']['course_name'] = $name;
                 }
+                if (isset($result['approved_title_decision']) && $result['approved_title_decision']['blockers'] === []) {
+                    $result['after']['course_name'] = $result['approved_title_decision']['approved_title'];
+                }
                 if ((int) $course['is_active'] !== 1) {
                     $result['blockers'][] = 'target_course_inactive';
                 }
-                $result['action'] = $hours === (int) $course['credit_hours'] ? ($textCorrection ? 'CORRECT_TEXT' : 'UNCHANGED') : ($textCorrection ? 'CORRECT_COURSE' : 'CORRECT_CREDITS');
+                $textChanged = isset($result['approved_title_decision'])
+                    ? $result['after']['course_name'] !== $result['target']['course_name'] : $textCorrection;
+                $result['action'] = $hours === (int) $course['credit_hours'] ? ($textChanged ? 'CORRECT_TEXT' : 'UNCHANGED') : ($textChanged ? 'CORRECT_COURSE' : 'CORRECT_CREDITS');
                 $result['source_code_is_alias'] = $code !== $this->code($course['course_code']);
                 $targets[(string) $course['course_id']][$hours ?? 'missing'][] = count($intents);
                 $targetNames[(string) $course['course_id']][$this->label($result['after']['course_name'])][] = count($intents);
@@ -368,6 +381,8 @@ final class SharedCatalogueProjection
         }
 
         return CompletionData::canonical(['contract' => self::CONTRACT, 'profile' => self::PROFILE, 'source_authority' => SharedExamWorkbookSource::AUTHORITY,
+            'title_decisions_profile' => SharedCatalogueTitleDecisions::PROFILE,
+            'title_decisions' => array_values(array_filter(array_column($intents, 'approved_title_decision'))),
             'bundle_content_hash' => CompletionData::hash($bundle), 'source_sha256' => $bundle['source']['sha256'],
             'source_rows' => count($rows), 'intents' => $intents, 'choice_positions' => $placeholders,
             'changes' => array_values($changes), 'blocked_rows' => count(array_filter($intents, fn ($i) => $i['action'] === 'BLOCKED')),

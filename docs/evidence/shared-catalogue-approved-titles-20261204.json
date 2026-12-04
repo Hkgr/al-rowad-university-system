@@ -1,0 +1,36 @@
+{
+  "scope": "three explicitly approved source-title exceptions",
+  "approval_profile": "shared-plan-approved-titles.2026-12-04.v1",
+  "identity_profile_unchanged": "source-plan-resolution.2026-12-04.v4",
+  "source_bundle_unchanged": true,
+  "additional_sql_required": false,
+  "php": "8.4.14",
+  "focused_tests": {"passed": 48, "assertions": 373},
+  "mariadb": {
+    "actual_version": "11.4.9-MariaDB",
+    "synthetic_only": true,
+    "passed_checks": 33,
+    "elapsed_seconds": 11.082,
+    "php_peak_bytes": 35651584,
+    "mariadb_10_11_executed": false,
+    "coverage": ["existing SQL install/reapply/verify", "old unexecuted review rejected without mutation", "completed UUID replay", "registration race", "independent same-UUID workers", "ordinary guards retained", "rollback", "approved title diff and no-ops", "unchanged marks and credit/contact hours", "status and verify"]
+  },
+  "offline_full_source": {
+    "old_changes": 17,
+    "new_changes": 15,
+    "credit_changes": 7,
+    "text_changes": 7,
+    "new_origins": 1,
+    "blocked_rows": 0,
+    "unchanged_other_intents": 659,
+    "unchanged_unrelated_changes": 14,
+    "original_artifacts_preserved": true,
+    "elapsed_seconds": 17.085,
+    "php_peak_bytes": 220200960,
+    "database_connected": false
+  },
+  "live_preview_after_approval": "not performed; requires new operator preview after code update",
+  "old_live_review": "6753 preserved; not valid for a new application under this approval profile",
+  "production_changes": false,
+  "limits": ["No production connection", "No real marks/catalogue application", "Full university SQL not imported", "Full academic test suite not rerun", "No browser/PDF checks for this backend-only change"]
+}

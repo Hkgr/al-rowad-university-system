@@ -1,5 +1,11 @@
 # Shared examination workbook: approved catalogue authority
 
+The subsequent [approved spelling supplement](shared-catalogue-approved-titles.md)
+adds three exact title decisions without changing source-v3 facts, identity
+profile v4 or the installed SQL package. Earlier 17-change evidence below is
+preserved; it is not an authorization to apply the old review after the new
+approval. Generate a fresh live review using the supplement's read-only launcher.
+
 ## Approved scope and boundaries
 
 - `الخطة_الدرسية.G` supplies credits. Mark-row `G` is retained as observed
