@@ -124,13 +124,9 @@ export const administrativeVicePresidentNav = [
       { to: '/vp/administrative/student-affairs/ministry-placements', Icon: FaClipboardList, ar: 'القبول والمفاضلات', en: 'Admissions', ...administrativeOfficeAccess({ assignedPermissions: ['admissions.view'] }) },
       { to: '/vp/administrative/personnel/employees', Icon: FaUserTie, ar: 'سجلات الموظفين', en: 'Personnel records', ...administrativeOfficeAccess({ assignedPermissions: ['hr.view'] }) },
       { to: '/vp/administrative/personnel/positions', Icon: FaUserTie, ar: 'المناصب المسجلة', en: 'Recorded positions', ...administrativeOfficeAccess({ assignedPermissions: ['hr.view'] }) },
-      {
-        to: '/vp/administrative/exceptional-openings',
-        Icon: FaUnlock,
-        ar: 'الفتح الاستثنائي',
-        en: 'Exceptional opening',
-        permissions: [PERMISSIONS.exceptionalOpenView],
-      },
+      // Exceptional opening is approved by the scientific VP alone, so the
+      // administrative office no longer has it in its menu. The route stays
+      // reachable as read-only history.
     ],
   },
   { label: 'المساعدة', items: [{ to: GUIDE_PATHS.vpAdministrative, Icon: FaQuestionCircle, ar: 'طريقة الاستخدام', en: 'User guide', ...GUIDE_ACCESS.vpAdministrative }] },

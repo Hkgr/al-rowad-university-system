@@ -18,6 +18,7 @@ export const EVENT_LABELS = {
   scientific_returned: 'إعادة علمية للعميد',
   administrative_approved: 'موافقة النائب الإداري',
   administrative_returned: 'إعادة إدارية للعميد',
+  administrative_review_retired: 'إلغاء شرط الموافقة الإدارية وإعادة تقييم الطلب',
   superseded: 'استبدال الطلب',
   materialized: 'فتح استثنائي للمادة',
   superseded_offering_opened_normally: 'إلغاء لأن المادة فُتحت اعتياديًا',
