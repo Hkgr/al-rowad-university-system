@@ -329,10 +329,11 @@ final class CompletionProjection
     }
 
     /** Reuse the same administrative transition safeguards for an explicitly reviewed mark-import hold. */
-    public function administrativeStatusBlockers(array $student,array $state): array
+    public function administrativeStatusBlockers(array $student, array $state): array
     {
-        $state['official_evidence']=(new CompletionOfficialEvidence)->read($state);
-        return $this->operationBlockers($student,$state);
+        $state['official_evidence'] = (new CompletionOfficialEvidence)->read($state);
+
+        return $this->operationBlockers($student, $state);
     }
 
     private function operationBlockers(?array $student,array $state): array
