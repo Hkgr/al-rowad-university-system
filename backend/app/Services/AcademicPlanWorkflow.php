@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\{AcademicPlanException, AcademicRequirementConfigurationException};
 use App\Models\{AcademicPlanVersion, AcademicProgram, AcademicRequirementGroup, ProgramCourse, ProgramCourseRequirementGroup, Student, User, UserActivityLog};
+use App\Services\CatalogCompletion\ApprovedSharedSportsPlan;
 use App\Support\ScientificProgramAccess;
 use Illuminate\Support\Facades\{DB, Validator};
 use Illuminate\Validation\ValidationException;
@@ -301,11 +302,15 @@ final class AcademicPlanWorkflow
     private function completionTransferProjection(User $actor, int $programId, int $versionId, array $studentIds, string $manifestHash): array
     {
         if (count($studentIds) < 1 || count($studentIds) > 50 || count(array_unique($studentIds)) !== count($studentIds)
-            || !hash_equals(\App\Services\CatalogCompletion\ApprovedCatalogManifest::SHA256, $manifestHash)) {
+            || (! hash_equals(\App\Services\CatalogCompletion\ApprovedCatalogManifest::SHA256, $manifestHash)
+                && ! ApprovedSharedSportsPlan::acceptsCompletion($manifestHash, $programId))) {
             $this->fail('catalog_completion_context_invalid', 'A verified completion manifest and bounded explicit student list are required.');
         }
         $publication = app(\App\Services\CatalogCompletion\CatalogCompletionPublication::class)->assertTarget($actor,
             ['academic_program_id' => $programId, 'academic_plan_version_id' => $versionId], $manifestHash);
+        if (hash_equals(ApprovedSharedSportsPlan::SHA256, $manifestHash)) {
+            (new ApprovedSharedSportsPlan)->assertPublishedTarget($actor, $versionId, $publication);
+        }
         $target = AcademicPlanVersion::where('academic_program_id', $programId)->where('status', 'approved')->whereNotNull('fixed_at')->findOrFail($versionId);
         $targetContext = AcademicPlanContext::forVersion($target);
         $students = Student::withTrashed()->where('academic_program_id', $programId)->whereIn('student_id', $studentIds)->orderBy('student_id')->get();

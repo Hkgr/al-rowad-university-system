@@ -1,0 +1,167 @@
+{
+  "base_head": "19dcbb27ee1e75b6dbd77d8ae67a383db36b947b",
+  "source": {
+    "workbook_sha256": "921fbce7dc423cf66706bc261885f9082308b62a5d845fc15ae30559e38a613b",
+    "sheet": "الخطة_الدرسية",
+    "range": "A220:G273",
+    "rows": 54,
+    "verified_subject_rows": 51,
+    "choice_budgets": 3,
+    "retained_elective_alternatives": 9,
+    "memberships": 60,
+    "new_required_credits": 140,
+    "previous_required_credits": 141,
+    "department_mandatory_credits": 50,
+    "previous_department_mandatory_credits": 51,
+    "manifest_sha256": "181ebf771a5bc66c6eed689b0ca4a7a51f987a25ecc8498f2a28555ee4409726"
+  },
+  "phpunit": {
+    "runtime": "PHP 8.4.14 / PHPUnit 12.5.30",
+    "affected": {
+      "tests": "167",
+      "assertions": "14931",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "time": "406.330790"
+    },
+    "final_focused": {
+      "tests": "9",
+      "assertions": "110",
+      "errors": "0",
+      "failures": "0",
+      "skipped": "0",
+      "time": "26.495335"
+    },
+    "overlapping_runs_not_distinct_test_totals": true
+  },
+  "isolated_mariadb": {
+    "server": "11.4.9-MariaDB",
+    "php": "8.4.14",
+    "checks": [
+      "old verifier false-negative reproduced after known credit-profile installation",
+      "new verifier accepts only the fully verified credit profile",
+      "no-op trigger remains rejected",
+      "permissive replacement function remains rejected",
+      "known protections restored and fully verified",
+      "real MariaDB source-plan review ready for synthetic cohort",
+      "independent registration change rejects old reviewed write",
+      "pending work blocks refreshed preview",
+      "two independent executions same UUID produce one exact result",
+      "fifty explicit synthetic students assigned source-based 140-hour plan",
+      "one new plan only",
+      "both previous academic references remain unchanged",
+      "official historical result content remains unchanged",
+      "actual CLI status",
+      "actual CLI verify",
+      "published source plan and complete preserved history verified",
+      "original reviewed request replays after revision changed",
+      "same UUID cannot identify a changed cohort"
+    ],
+    "elapsed_seconds": 31.095415830612183,
+    "php_peak_bytes": 46137344,
+    "synthetic_assigned_students": 50,
+    "one_new_plan": true,
+    "exact_concurrent_uuid_replay": true,
+    "private_sql_imported": false,
+    "fixture_scope": "50 selected students without registrations; separate unrelated official result/components retained; closed selected registrations covered by SQLite behavior tests"
+  },
+  "private_preview_launcher": {
+    "basis": "SYNTHETIC_POST_ASSIGNMENT_READ_ONLY_LAUNCHER_CHECK_NOT_PRODUCTION",
+    "status": "PASS",
+    "server": "11.4.9-MariaDB",
+    "metrics": {
+      "write_attempts_blocked": 0,
+      "locking_reads_blocked": 0,
+      "queries": 3328,
+      "query_ms": 5137.55000000001,
+      "canonical_metadata_reads": {
+        "audited_credit_placement_schema": 2
+      },
+      "elapsed_seconds": 10.875,
+      "php_peak_bytes": 39845888,
+      "php": "8.4.14",
+      "server": "11.4.9-MariaDB"
+    },
+    "no_data_content_changes": true,
+    "limitations": "Synthetic post-assignment BLOCKED read, not a live real-student readiness result; only the private synthetic cohort hash was substituted for the launch test."
+  },
+  "static_checks": {
+    "php_syntax_changed_files": 8,
+    "composer_validate": "PASS",
+    "composer_platform_requirements_no_dev": "PASS",
+    "contracts": [
+      "academic_program_management_contract",
+      "approved_catalog_completion_contract",
+      "scientific_program_workspace_contract",
+      "scientific_course_management_contract",
+      "course_result_symbols_phase1_contract",
+      "student_transcript_export_unification_contract"
+    ],
+    "git_diff_check": "PASS",
+    "pint": {
+      "other_changed_files_exit": 0,
+      "legacy_current_exit": 1,
+      "clean_base_exit": 1,
+      "legacy_categories": [
+        "array_indentation",
+        "binary_operator_spaces",
+        "blank_line_before_statement",
+        "braces_position",
+        "cast_spaces",
+        "control_structure_braces",
+        "fully_qualified_strict_types",
+        "method_argument_space",
+        "no_multiple_statements_per_line",
+        "not_operator_with_successor_space",
+        "ordered_imports",
+        "single_import_per_statement",
+        "single_line_empty_body",
+        "single_space_around_construct",
+        "statement_indentation",
+        "whitespace_after_comma_in_array"
+      ],
+      "current_categories": [
+        "array_indentation",
+        "binary_operator_spaces",
+        "blank_line_before_statement",
+        "braces_position",
+        "cast_spaces",
+        "control_structure_braces",
+        "fully_qualified_strict_types",
+        "method_argument_space",
+        "no_multiple_statements_per_line",
+        "not_operator_with_successor_space",
+        "ordered_imports",
+        "single_import_per_statement",
+        "single_line_empty_body",
+        "single_space_around_construct",
+        "statement_indentation",
+        "unary_operator_spaces",
+        "whitespace_after_comma_in_array"
+      ],
+      "additional_overlapping_fixer_categories": [
+        "unary_operator_spaces"
+      ],
+      "limitation": "The compact legacy file is not Pint-clean in either the clean base or current head. No broad formatting was performed; do not describe all changed-file lint as passing."
+    }
+  },
+  "constraints": {
+    "new_migrations": 0,
+    "new_sql_files": 0,
+    "new_permissions": 0,
+    "new_dependencies": 0,
+    "frontend_changes": 0,
+    "production_connections": 0,
+    "real_assignments": 0,
+    "real_mark_changes": 0,
+    "deployments": 0,
+    "merges": 0
+  },
+  "remaining_acceptance": [
+    "New live source-plan preview after code availability",
+    "Explicit reviewed production assignment by operator only, not performed here",
+    "Fresh mark preflight/reset/hold reviews after any assignment",
+    "MariaDB 10.11.19 new-code execution not performed locally"
+  ]
+}
