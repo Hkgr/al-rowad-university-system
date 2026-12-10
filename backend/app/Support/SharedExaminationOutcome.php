@@ -12,11 +12,16 @@ final class SharedExaminationOutcome
 {
     public const CONTRACT = 'shared-examination-approved-outcome.v2';
 
+    public const REVIEWED_CONTRACT = 'shared-examination-approved-outcome.v3';
+
     public const AUTHORITY = 'user-approved-database2-outcomes-with-source-exceptions.2026-12-04.v1';
 
     public static function evidence(array $intent, string $bundleHash, string $reviewHash, int $status): array
     {
-        return CompletionData::canonical(['contract' => self::CONTRACT, 'authority' => self::AUTHORITY,
+        $extra = isset($intent['approved_authority_hash']) ? ['approved_authority_hash' => $intent['approved_authority_hash'],
+            'credit_basis' => $intent['target']['credit_basis'], 'source_attempts' => $intent['source_attempts']] : [];
+
+        return CompletionData::canonical($extra + ['contract' => $extra === [] ? self::CONTRACT : self::REVIEWED_CONTRACT, 'authority' => self::AUTHORITY,
             'source_authority' => SharedExamWorkbookSource::AUTHORITY, 'bundle_hash' => $bundleHash, 'review_hash' => $reviewHash,
             'source_reference' => $intent['source_reference'], 'source_row_hash' => $intent['source_row_hash'],
             'source_values' => $intent['source_values'], 'context' => $intent['context'], 'target' => $intent['target'],
@@ -30,7 +35,7 @@ final class SharedExaminationOutcome
 
     public static function valid(array $e, array $snapshot, array $offering): bool
     {
-        if (($e['contract'] ?? null) !== self::CONTRACT || ($e['authority'] ?? null) !== self::AUTHORITY
+        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT], true) || ($e['authority'] ?? null) !== self::AUTHORITY
             || ($e['source_authority'] ?? null) !== SharedExamWorkbookSource::AUTHORITY
             || ($e['ordinary_policy_recalculation'] ?? null) !== false || ($e['activities_invented'] ?? null) !== false
             || ! in_array($e['canonical_outcome'] ?? null, ['passed', 'failed'], true)
@@ -42,6 +47,56 @@ final class SharedExaminationOutcome
             if (! preg_match('/^[a-f0-9]{64}$/D', $e[$field] ?? '')) {
                 return false;
             }
+        }
+        $creditBasis = 'reviewed_shared_source_plan';
+        if ($e['contract'] === self::REVIEWED_CONTRACT) {
+            if (! preg_match('/^[a-f0-9]{64}$/D', $e['approved_authority_hash'] ?? '')
+                || ! in_array($e['credit_basis'] ?? null, ['source_plan', 'historical_snapshot'], true)
+                || ! is_array($e['source_attempts'] ?? null) || $e['source_attempts'] === []) {
+                return false;
+            }
+            $max = -1;
+            $selected = false;
+            $passedAtMaximum = false;
+            $seen = [];
+            foreach ($e['source_attempts'] as $attempt) {
+                $ref = $attempt['source_reference'] ?? [];
+                $values = $attempt['source_values'] ?? [];
+                $examination = self::inspectExamination($values);
+                $outcome = match (CompletionData::text($values['outcome'] ?? null)) {
+                    'ناجح' => 'passed', 'راسب' => 'failed', default => null,
+                };
+                if (! is_int($attempt['total_cents'] ?? null) || $attempt['total_cents'] < 0 || $attempt['total_cents'] > 10000
+                    || ! in_array($attempt['outcome'] ?? null, ['passed', 'failed'], true)
+                    || ExamProjection::cents($values['total'] ?? null) !== $attempt['total_cents']
+                    || $outcome !== $attempt['outcome']
+                    || ! array_key_exists('coursework_cents', $attempt) || ! array_key_exists('examination_cents', $attempt)
+                    || ExamProjection::cents($values['coursework'] ?? null) !== $attempt['coursework_cents']
+                    || ($attempt['coursework_cents'] !== null && ($attempt['coursework_cents'] < 0 || $attempt['coursework_cents'] > 10000))
+                    || $examination['blocker'] !== null || $examination['mark_cents'] !== $attempt['examination_cents']
+                    || ($ref['sheet'] ?? null) !== SharedExamWorkbookSource::MARKS_SHEET || ! is_int($ref['row'] ?? null) || $ref['row'] < 2
+                    || ($ref['workbook_sha256'] ?? null) !== ($e['source_reference']['workbook_sha256'] ?? null)
+                    || ! preg_match('/^[a-f0-9]{64}$/D', $attempt['source_row_hash'] ?? '') || isset($seen[$ref['row']])) {
+                    return false;
+                }
+                $seen[$ref['row']] = true;
+                if ($attempt['total_cents'] > $max) {
+                    $max = $attempt['total_cents'];
+                    $passedAtMaximum = $attempt['outcome'] === 'passed';
+                } elseif ($attempt['total_cents'] === $max && $attempt['outcome'] === 'passed') {
+                    $passedAtMaximum = true;
+                }
+                if (($attempt['source_row_hash'] ?? null) === $e['source_row_hash']) {
+                    $selected = CompletionData::hash($attempt['source_reference']) === CompletionData::hash($e['source_reference'])
+                        && CompletionData::hash($attempt['source_values']) === CompletionData::hash($e['source_values'])
+                        && $attempt['total_cents'] === $e['total_cents'] && $attempt['outcome'] === $e['canonical_outcome']
+                        && $attempt['coursework_cents'] === $e['coursework_cents'] && $attempt['examination_cents'] === $e['examination_cents'];
+                }
+            }
+            if (! $selected || $max !== $e['total_cents'] || ($passedAtMaximum && $e['canonical_outcome'] !== 'passed')) {
+                return false;
+            }
+            $creditBasis = $e['credit_basis'] === 'historical_snapshot' ? 'reviewed_shared_historical_snapshot' : $creditBasis;
         }
         $ref = $e['source_reference'] ?? [];
         if (($ref['sheet'] ?? null) !== SharedExamWorkbookSource::MARKS_SHEET || ! is_int($ref['row'] ?? null) || $ref['row'] < 2
@@ -88,7 +143,7 @@ final class SharedExaminationOutcome
             && (int) $registration['result_status_id'] === $e['result_status_id']
             && ($snapshot['applicable_credit_evidence']['credit_hours'] ?? null) !== null
             && (int) $snapshot['applicable_credit_evidence']['credit_hours'] === $e['target']['credit_hours']
-            && $snapshot['applicable_credit_evidence']['basis'] === 'reviewed_shared_source_plan'
+            && $snapshot['applicable_credit_evidence']['basis'] === $creditBasis
             && $snapshot['applicable_credit_evidence']['source_hash'] === $ref['workbook_sha256'];
     }
 
@@ -130,7 +185,7 @@ final class SharedExaminationOutcome
 
         return 'EXISTS (SELECT 1 FROM '.HistoricalExamSchema::OUTCOMES." hso WHERE hso.student_course_registration_id=$registration"
             .' AND hso.revision=(SELECT MAX(last_hso.revision) FROM '.HistoricalExamSchema::OUTCOMES." last_hso WHERE last_hso.student_course_registration_id=$registration)"
-            .' AND '.$j('contract')."='".self::CONTRACT."' AND ".$j('authority')."='".self::AUTHORITY."'"
+            .' AND '.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
             .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."'"
             .' AND '.$j('canonical_outcome')."=$status AND $status IN ('passed','failed')"
             .' AND CAST('.$j('total_cents')." AS DECIMAL(12,0))=ROUND($final*100)"

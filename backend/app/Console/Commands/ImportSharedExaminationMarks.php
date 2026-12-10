@@ -9,21 +9,24 @@ use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
+use App\Services\TranscriptReplacement\SharedMarkStudentHold;
 use Illuminate\Console\Command;
 
 final class ImportSharedExaminationMarks extends Command
 {
-    protected $signature = 'transcript-replacement:import-marks {action : preview|apply|status|verify|approval-preview|approve|approval-status|verify-approval}
+    protected $signature = 'transcript-replacement:import-marks {action : preflight|preview|append-preview|apply|status|verify|approval-preview|approve|approval-status|verify-approval|hold-preview|freeze|hold-status|verify-hold}
         {--actor=} {--source=} {--source-hash=} {--workbook=} {--reset-operation-id=}
+        {--authority=} {--authority-hash=} {--previous-import-operation-id=}
         {--review=} {--review-sha256=} {--review-hash=} {--expected-revision=} {--operation-id=} {--import-operation-id=} {--confirm=} {--output=}';
 
     protected $description = 'Separately review and explicitly import qualified shared-source results, pending ordinary offering approval.';
 
-    public function handle(SharedMarkImport $service, SharedExamWorkbookSource $reader, ExperimentalMarkReset $access, SharedMarkPublication $publication): int
+    public function handle(SharedMarkImport $service, SharedExamWorkbookSource $reader, ExperimentalMarkReset $access, SharedMarkPublication $publication, SharedMarkStudentHold $holds): int
     {
         try {
             $action = $this->argument('action');
-            if (! in_array($action, ['preview', 'apply', 'status', 'verify', 'approval-preview', 'approve', 'approval-status', 'verify-approval'], true)) {
+            if (! in_array($action, ['preflight', 'preview', 'append-preview', 'apply', 'status', 'verify', 'approval-preview', 'approve', 'approval-status', 'verify-approval',
+                'hold-preview', 'freeze', 'hold-status', 'verify-hold'], true)) {
                 throw new \InvalidArgumentException('Unknown shared marks action.');
             }
             $output = $this->required('output');
@@ -38,7 +41,19 @@ final class ImportSharedExaminationMarks extends Command
             }
             $actor = User::findOrFail((int) $id);
             $access->authorize($actor);
-            if ($action === 'approval-preview') {
+            if ($action === 'hold-preview') {
+                $this->fingerprint('authority', 'authority-hash');
+                $result = $holds->preview($actor, json_decode(file_get_contents($this->required('authority')), true, flags: JSON_THROW_ON_ERROR));
+            } elseif ($action === 'freeze') {
+                if ($this->option('confirm') !== 'freeze-reviewed-students-and-hold-import') {
+                    throw new \InvalidArgumentException('Explicit --confirm=freeze-reviewed-students-and-hold-import is required.');
+                }
+                $this->fingerprint('review', 'review-sha256');
+                $review = json_decode(file_get_contents($this->required('review')), true, flags: JSON_THROW_ON_ERROR);
+                $result = $holds->apply($actor, $review, $this->required('review-hash'), $this->required('expected-revision'), $this->required('operation-id'));
+            } elseif (in_array($action, ['hold-status', 'verify-hold'], true)) {
+                $result = $action === 'hold-status' ? $holds->status($actor, $this->required('operation-id')) : $holds->verify($actor, $this->required('operation-id'));
+            } elseif ($action === 'approval-preview') {
                 $result = $publication->preview($actor, $this->required('import-operation-id'));
             } elseif ($action === 'approve') {
                 if ($this->option('confirm') !== 'approve-reviewed-source-offerings-only') {
@@ -49,7 +64,7 @@ final class ImportSharedExaminationMarks extends Command
                 $result = $publication->approve($actor, $review, $this->required('review-hash'), $this->required('expected-revision'), $this->required('operation-id'));
             } elseif (in_array($action, ['approval-status', 'verify-approval'], true)) {
                 $result = $action === 'approval-status' ? $publication->status($actor, $this->required('operation-id')) : $publication->verify($actor, $this->required('operation-id'));
-            } elseif (in_array($action, ['preview', 'apply'], true)) {
+            } elseif (in_array($action, ['preflight', 'preview', 'append-preview', 'apply'], true)) {
                 $this->fingerprint('source', 'source-hash');
                 $source = json_decode(file_get_contents($this->required('source')), true, flags: JSON_THROW_ON_ERROR);
                 $rebuilt = $reader->prepare($this->required('workbook'), $source['source']['sha256']);
@@ -59,8 +74,17 @@ final class ImportSharedExaminationMarks extends Command
                     throw new \InvalidArgumentException('The immutable source no longer reconstructs.');
                 }
                 unset($original, $rebuilt);
-                if ($action === 'preview') {
-                    $result = $service->preview($actor, $source, $this->required('reset-operation-id'));
+                if (in_array($action, ['preflight', 'preview', 'append-preview'], true)) {
+                    $authority = null;
+                    if (in_array($action, ['preflight', 'append-preview'], true) || $this->option('authority') !== null) {
+                        $this->fingerprint('authority', 'authority-hash');
+                        $authority = json_decode(file_get_contents($this->required('authority')), true, flags: JSON_THROW_ON_ERROR);
+                    }
+                    $result = match ($action) {
+                        'preflight' => $service->preflight($actor, $source, $authority),
+                        'append-preview' => $service->appendPreview($actor, $source, $this->required('previous-import-operation-id'), $authority),
+                        default => $service->preview($actor, $source, $this->required('reset-operation-id'), $authority),
+                    };
                 } else {
                     if ($this->option('confirm') !== 'import-reviewed-results-leave-held-rows') {
                         throw new \InvalidArgumentException('Explicit --confirm=import-reviewed-results-leave-held-rows is required. No offering approval is created.');

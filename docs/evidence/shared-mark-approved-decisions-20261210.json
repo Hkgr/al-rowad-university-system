@@ -1,0 +1,635 @@
+{
+  "checks": {
+    "bash_syntax": "PASS",
+    "changed_file_pint": "PASS except unchanged 17 baseline fixer categories in CompletionProjection.php",
+    "composer_platform_requirements": "PASS",
+    "composer_validate": "PASS",
+    "five_applicable_static_contracts": "PASS",
+    "git_diff_check": "PASS",
+    "php_syntax": "PASS"
+  },
+  "client_date": "2026-12-10",
+  "contract": "shared-mark-approved-decisions.verification.v1",
+  "full_scale": {
+    "actual_cli_harness": "tests/Support/shared_marks_maria_scale_cli.php",
+    "actual_cli_verification": {
+      "actual_commands": {
+        "actual-approval-status": {
+          "completed": true,
+          "database_milliseconds": 65.88,
+          "elapsed_seconds": 0.482,
+          "exit_code": 0,
+          "fatal": null,
+          "memory_limit": "2048M",
+          "php_peak_bytes": 39845888,
+          "queries": 11,
+          "uncommitted_action_count_observed": 0
+        },
+        "actual-exact-replay": {
+          "completed": true,
+          "database_milliseconds": 116.42,
+          "elapsed_seconds": 12.343,
+          "exit_code": 0,
+          "fatal": null,
+          "memory_limit": "2048M",
+          "php_peak_bytes": 467664896,
+          "queries": 18,
+          "uncommitted_action_count_observed": 0
+        },
+        "actual-status": {
+          "completed": true,
+          "database_milliseconds": 51.56,
+          "elapsed_seconds": 1.826,
+          "exit_code": 0,
+          "fatal": null,
+          "memory_limit": "2048M",
+          "php_peak_bytes": 77594624,
+          "queries": 11,
+          "uncommitted_action_count_observed": 0
+        },
+        "actual-verify-approval": {
+          "completed": true,
+          "database_milliseconds": 5837.41,
+          "elapsed_seconds": 10.303,
+          "exit_code": 0,
+          "fatal": null,
+          "memory_limit": "2048M",
+          "php_peak_bytes": 398458880,
+          "queries": 1012,
+          "uncommitted_action_count_observed": 0
+        }
+      },
+      "after": {
+        "academic_plan_events": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "academic_plan_versions": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "academic_programs": {
+          "rows": 1,
+          "sha256": "a7835e95a60002e5781cf2bd8a9a66767dbafb1c25ac0db0fb8f66f7a3ae6808"
+        },
+        "academic_requirement_groups": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "course_offerings": {
+          "rows": 64,
+          "sha256": "90c9dfb0d37073cd320165bc23b8e0c8465a44a1f4a3c22850d31b30517d9851"
+        },
+        "course_prerequisites": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "courses": {
+          "rows": 16,
+          "sha256": "5cde4f9383cc907f4e5cdeb481770c23b78c8c249db02f7e8d705a18a9b005b1"
+        },
+        "grade_approvals": {
+          "rows": 64,
+          "sha256": "d93ae7a32bb0b55505e4936cce8521e9241c5f42910c19c4dff63cbc65311744"
+        },
+        "grade_audit_logs": {
+          "rows": 2,
+          "sha256": "7281578d6e67ad99f4a3666650225bda5a368d8eb58ffed819abf839162d9475"
+        },
+        "grade_components": {
+          "rows": 1,
+          "sha256": "175af656ed7c77a2eed3a4a165b99d78f08f61b10aff15a423ace5451d4ce3cb"
+        },
+        "grade_part_approval_events": {
+          "rows": 1,
+          "sha256": "24715e4ee099135cbdcde8122473d1cf426a8439610d516460c3312837ab1cd8"
+        },
+        "grade_part_approvals": {
+          "rows": 1,
+          "sha256": "721846540ff2c7d57144f3f8d8805a944fdcd7cc0c587a8da7e1013560292805"
+        },
+        "historical_exam_outcomes": {
+          "rows": 14189,
+          "sha256": "153555e573b049b71605dffa9a2488115c4e36264c012d001dead1b225604a22"
+        },
+        "historical_exam_work_items": {
+          "rows": 14189,
+          "sha256": "259c5a6c5c6b392aceb561eafc84b4313dd1f03b8258e2f4bfe98fe6917a1894"
+        },
+        "program_course_requirement_groups": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "program_courses": {
+          "rows": 16,
+          "sha256": "cf3d2725e3ceeed2f83ef4e3c7628fed204d818bd89f50a70e4420b62d8353fa"
+        },
+        "registration_credit_evidence": {
+          "rows": 14189,
+          "sha256": "038877116d7773990e4ef72be751965f25774b1dd656bd2e5c1da0428800a8a9"
+        },
+        "student_academic_plan_assignments": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_incomplete_cases": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_incomplete_events": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_registrations": {
+          "rows": 14189,
+          "sha256": "80c4b0b542afac01f81e9b76bf484626e1a62d84f9390f63a22913b250be64f6"
+        },
+        "student_course_results": {
+          "rows": 14189,
+          "sha256": "60424c1b8621614c5795e5473eb1d2197ae1a89cdfe6fe05e0a7826ff770e389"
+        },
+        "student_grade_components": {
+          "rows": 1,
+          "sha256": "8b0831237d80dc460463611bc6304f1cfc942ca69f22b91839668d03de66fa01"
+        },
+        "students": {
+          "rows": 900,
+          "sha256": "c917f105a5ec7f01c50235162761d9104d4bb85be6a5d3cb961c32cc3b9bc868"
+        },
+        "user_activity_logs": {
+          "rows": 19592,
+          "sha256": "fffbb1839ad98def1ebf6735167b24555968031f2dcb33f84a98f7816a1cf905"
+        }
+      },
+      "all_content_unchanged": true,
+      "approved_offerings": 64,
+      "before": {
+        "academic_plan_events": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "academic_plan_versions": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "academic_programs": {
+          "rows": 1,
+          "sha256": "a7835e95a60002e5781cf2bd8a9a66767dbafb1c25ac0db0fb8f66f7a3ae6808"
+        },
+        "academic_requirement_groups": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "course_offerings": {
+          "rows": 64,
+          "sha256": "90c9dfb0d37073cd320165bc23b8e0c8465a44a1f4a3c22850d31b30517d9851"
+        },
+        "course_prerequisites": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "courses": {
+          "rows": 16,
+          "sha256": "5cde4f9383cc907f4e5cdeb481770c23b78c8c249db02f7e8d705a18a9b005b1"
+        },
+        "grade_approvals": {
+          "rows": 64,
+          "sha256": "d93ae7a32bb0b55505e4936cce8521e9241c5f42910c19c4dff63cbc65311744"
+        },
+        "grade_audit_logs": {
+          "rows": 2,
+          "sha256": "7281578d6e67ad99f4a3666650225bda5a368d8eb58ffed819abf839162d9475"
+        },
+        "grade_components": {
+          "rows": 1,
+          "sha256": "175af656ed7c77a2eed3a4a165b99d78f08f61b10aff15a423ace5451d4ce3cb"
+        },
+        "grade_part_approval_events": {
+          "rows": 1,
+          "sha256": "24715e4ee099135cbdcde8122473d1cf426a8439610d516460c3312837ab1cd8"
+        },
+        "grade_part_approvals": {
+          "rows": 1,
+          "sha256": "721846540ff2c7d57144f3f8d8805a944fdcd7cc0c587a8da7e1013560292805"
+        },
+        "historical_exam_outcomes": {
+          "rows": 14189,
+          "sha256": "153555e573b049b71605dffa9a2488115c4e36264c012d001dead1b225604a22"
+        },
+        "historical_exam_work_items": {
+          "rows": 14189,
+          "sha256": "259c5a6c5c6b392aceb561eafc84b4313dd1f03b8258e2f4bfe98fe6917a1894"
+        },
+        "program_course_requirement_groups": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "program_courses": {
+          "rows": 16,
+          "sha256": "cf3d2725e3ceeed2f83ef4e3c7628fed204d818bd89f50a70e4420b62d8353fa"
+        },
+        "registration_credit_evidence": {
+          "rows": 14189,
+          "sha256": "038877116d7773990e4ef72be751965f25774b1dd656bd2e5c1da0428800a8a9"
+        },
+        "student_academic_plan_assignments": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_incomplete_cases": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_incomplete_events": {
+          "rows": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "student_course_registrations": {
+          "rows": 14189,
+          "sha256": "80c4b0b542afac01f81e9b76bf484626e1a62d84f9390f63a22913b250be64f6"
+        },
+        "student_course_results": {
+          "rows": 14189,
+          "sha256": "60424c1b8621614c5795e5473eb1d2197ae1a89cdfe6fe05e0a7826ff770e389"
+        },
+        "student_grade_components": {
+          "rows": 1,
+          "sha256": "8b0831237d80dc460463611bc6304f1cfc942ca69f22b91839668d03de66fa01"
+        },
+        "students": {
+          "rows": 900,
+          "sha256": "c917f105a5ec7f01c50235162761d9104d4bb85be6a5d3cb961c32cc3b9bc868"
+        },
+        "user_activity_logs": {
+          "rows": 19592,
+          "sha256": "fffbb1839ad98def1ebf6735167b24555968031f2dcb33f84a98f7816a1cf905"
+        }
+      },
+      "current_revision": "90303",
+      "final_code_authority_reconstruction_unchanged": true,
+      "imported_results": 14189,
+      "memory_limit": "2048M",
+      "original_review_revision": "9094",
+      "php_version": "8.4.14",
+      "same_original_uuid_and_review": true,
+      "server_version": "11.4.9-MariaDB",
+      "supervisor_php_peak_bytes": 601882624,
+      "synthetic_only": true
+    },
+    "approved_authority": true,
+    "approved_offerings": 64,
+    "calendar_years": 2,
+    "courses": 16,
+    "elapsed_seconds": 3665.503,
+    "imported_results": 14189,
+    "interruption": {
+      "fully_rolled_back": true,
+      "same_persisted_uuid_and_original_review_reused": true,
+      "uncommitted_actions": 100
+    },
+    "limits": [
+      "Synthetic legacy-plan context with installed real I/historical packages.",
+      "No real source applied. Throughput on a production server is not established.",
+      "11.4.9 is not proof of 10.11 compatibility."
+    ],
+    "memory_limit": "2048M",
+    "new_historical_registrations": 5100,
+    "observations": 14189,
+    "offering_contexts": 64,
+    "phases": {
+      "approval_preview": {
+        "database_milliseconds": 8284.09,
+        "php_peak_bytes": 1272971264,
+        "queries": 956,
+        "schema_validations": 2,
+        "seconds": 23.414
+      },
+      "compile_approved_authority": {
+        "database_milliseconds": 1915.67,
+        "php_peak_bytes": 350224384,
+        "queries": 123,
+        "schema_validations": 1,
+        "seconds": 7.139
+      },
+      "exact_replay": {
+        "database_milliseconds": 363,
+        "php_peak_bytes": 1268776960,
+        "queries": 13,
+        "schema_validations": 0,
+        "seconds": 13.57
+      },
+      "explicit_approval": {
+        "database_milliseconds": 12537.07,
+        "php_peak_bytes": 1291845632,
+        "queries": 1514,
+        "schema_validations": 2,
+        "seconds": 26.992
+      },
+      "import": {
+        "database_milliseconds": 1624100.11,
+        "php_peak_bytes": 1237319680,
+        "queries": 1246075,
+        "schema_validations": 2,
+        "seconds": 2337.937
+      },
+      "import_preview": {
+        "database_milliseconds": 250493.71,
+        "php_peak_bytes": 700448768,
+        "queries": 125026,
+        "schema_validations": 2,
+        "seconds": 313.29
+      },
+      "interrupted_import": {
+        "database_milliseconds": 309426.6,
+        "php_peak_bytes": 920649728,
+        "queries": 128572,
+        "schema_validations": 2,
+        "seconds": 395.551
+      },
+      "preflight_before_reset": {
+        "database_milliseconds": 266504.07,
+        "php_peak_bytes": 559939584,
+        "queries": 124997,
+        "schema_validations": 4,
+        "seconds": 325.142
+      },
+      "prepare": {
+        "database_milliseconds": 0,
+        "php_peak_bytes": 195035136,
+        "queries": 0,
+        "schema_validations": 0,
+        "seconds": 5.396
+      },
+      "reset": {
+        "database_milliseconds": 2691.39,
+        "php_peak_bytes": 566231040,
+        "queries": 231,
+        "schema_validations": 2,
+        "seconds": 10.933
+      },
+      "reset_preview": {
+        "database_milliseconds": 2783.67,
+        "php_peak_bytes": 562036736,
+        "queries": 94,
+        "schema_validations": 2,
+        "seconds": 3.754
+      },
+      "status": {
+        "database_milliseconds": 208.82,
+        "php_peak_bytes": 1237319680,
+        "queries": 6,
+        "schema_validations": 0,
+        "seconds": 0.343
+      },
+      "verify_approval": {
+        "database_milliseconds": 7723.86,
+        "php_peak_bytes": 1291845632,
+        "queries": 1006,
+        "schema_validations": 2,
+        "seconds": 19.808
+      },
+      "verify_import": {
+        "database_milliseconds": 7294.77,
+        "php_peak_bytes": 1254096896,
+        "queries": 936,
+        "schema_validations": 2,
+        "seconds": 20.544
+      }
+    },
+    "php_peak_bytes": 1291845632,
+    "php_version": "8.4.14",
+    "process": {
+      "elapsed_seconds": 3691.9246820999997,
+      "exit_code": null,
+      "exit_code_capture_note": "PowerShell controller did not retain the child exit code; no exit-code claim for this process. Complete service report, empty stderr and independent actual CLI zero exits establish the verified workflow outcome.",
+      "process_peak_working_set_bytes": 1074356224,
+      "synthetic_only": true
+    },
+    "review_bytes": 42888972,
+    "review_contract": "shared-examination-results.review.v3",
+    "semesters_per_year": 2,
+    "server_version": "11.4.9-MariaDB",
+    "source_bytes": 15929713,
+    "status": "PASSED",
+    "students": 900,
+    "synthetic_only": true
+  },
+  "limits": [
+    "No MariaDB 10.11 execution or compatibility claim.",
+    "Synthetic legacy-plan context; actual I/historical packages installed, not all production data contexts.",
+    "Real live preflight and all 325 held observations remain unresolved by synthetic tests.",
+    "No browser, responsive, frontend-build or PDF acceptance for this backend increment.",
+    "All private source/authority/review/student artifacts remain outside Git."
+  ],
+  "mariadb": {
+    "administrative_hold": {
+      "check_count": 12,
+      "checks": [
+        "closed_officially_settled_history_allows_review_and_resolves_status_by_code",
+        "two_independent_freeze_commands_commit_once_and_replay",
+        "same_uuid_returns_identical_frozen_result",
+        "only_status_changes_without_programme_transfer",
+        "unchanged_student_course_results",
+        "unchanged_student_course_registrations",
+        "unchanged_student_grade_components",
+        "unchanged_grade_approvals",
+        "frozen_status_verifies",
+        "open_unsettled_registration_blocks_freeze_with_registration_references",
+        "blocked_freeze_is_a_controlled_conflict",
+        "blocked_freeze_preserves_actual_status_and_ongoing_registration"
+      ],
+      "elapsed_seconds": 25.253,
+      "php_peak_bytes": 29360128,
+      "php_version": "8.4.14",
+      "server_version": "11.4.9-MariaDB",
+      "synthetic_only": true
+    },
+    "append_and_historical_credits": {
+      "check_count": 16,
+      "checks": [
+        "absent_plan_subject_uses_proven_snapshot_hours_without_adding_plan_rows",
+        "first_partial_import_preserves_unresolved_source_rows",
+        "append_revalidates_parent_and_selects_only_newly_resolved_context",
+        "two_independent_append_connections_commit_once_and_replay",
+        "same_uuid_returns_identical_full_chain_without_duplicate_actions",
+        "first_canonical_result_values_are_unchanged",
+        "first_outcome_receipt_is_unchanged",
+        "exactly_two_student_course_results",
+        "exactly_two_historical_exam_work_items",
+        "exactly_two_historical_exam_outcomes",
+        "exactly_two_registration_credit_evidence",
+        "append_status_verifies_full_inherited_and_new_chain",
+        "full_roster_approval_sees_inherited_import_results",
+        "separate_approval_after_append_verifies",
+        "official_historical_snapshot_credit_basis_contributes_verified_gpa_hours",
+        "immutable_source_artifacts_unchanged"
+      ],
+      "elapsed_seconds": 56.15,
+      "php_peak_bytes": 35651584,
+      "php_version": "8.4.14",
+      "server_version": "11.4.9-MariaDB",
+      "synthetic_only": true
+    },
+    "installed_v3_and_enrollment_anchor": {
+      "apply_replay_seconds": 22.449,
+      "approved_authority": true,
+      "check_count": 28,
+      "checks": [
+        "bulk_metadata_inspection_preserves_unknown_result_fk_blocker",
+        "independent_schema_change_waits_on_metadata_locks",
+        "ten_guard_checks_validate_each_schema_once_per_explicit_root_transaction",
+        "no_cached_schema_proof_survives_transaction_scope",
+        "exact_known_trigger_restored_without_changing_history",
+        "persisted_authority_preflight_reads_existing_marks_without_mutation",
+        "actual_installed_lifecycle_and_evidence_allow_only_unowned_experimental_reset",
+        "reset_on_real_installed_packages",
+        "actual_mariadb_preview_does_not_relock_whole_offering_rosters",
+        "two_years_selected_including_new_historical_registration",
+        "term_five_records_third_enrollment_year_without_rewriting_source",
+        "two_independent_import_connections_one_commit_and_exact_uuid_replay",
+        "source_results_and_new_registration_not_duplicated",
+        "two_append_only_outcomes_and_work_receipts",
+        "no_invented_activity_or_announcement",
+        "new_recording_is_completed_closed_historical_year",
+        "status_verify_real_installed_evidence_and_null_marks",
+        "recover_lost_result_without_new_operation",
+        "source_outcome_matches_1",
+        "source_not_published_1",
+        "source_outcome_matches_2",
+        "source_not_published_2",
+        "separate_approval_review_covers_complete_historical_and_existing_offerings",
+        "explicit_approval_does_not_change_results_or_announcement_dates",
+        "separate_approval_verification",
+        "approved_source_pass_uses_recorded_aggregate_and_plan_hours",
+        "approved_source_failure_exception_is_not_recalculated_into_pass",
+        "mysql_source_eligibility_sql_matches_php_for_both_official_source_outcomes"
+      ],
+      "elapsed_seconds": 61.091,
+      "enrollment_anchor_test": true,
+      "limits": [
+        "Two selected results exercise correctness and installed guards; this is not a full-size import benchmark.",
+        "Actual 11.4.9-MariaDB; no 10.11 claim.",
+        "No real source data or SQL dump imported."
+      ],
+      "parent_php_peak_bytes": 35651584,
+      "php_version": "8.4.14",
+      "review_contract": "shared-examination-results.review.v3",
+      "review_seconds": 2.18,
+      "server_version": "11.4.9-MariaDB",
+      "synthetic_only": true,
+      "worker_php_peak_bytes": [
+        41943040,
+        35651584
+      ]
+    },
+    "legacy_v2": {
+      "apply_replay_seconds": 29.525,
+      "approved_authority": false,
+      "check_count": 26,
+      "checks": [
+        "bulk_metadata_inspection_preserves_unknown_result_fk_blocker",
+        "independent_schema_change_waits_on_metadata_locks",
+        "ten_guard_checks_validate_each_schema_once_per_explicit_root_transaction",
+        "no_cached_schema_proof_survives_transaction_scope",
+        "exact_known_trigger_restored_without_changing_history",
+        "actual_installed_lifecycle_and_evidence_allow_only_unowned_experimental_reset",
+        "reset_on_real_installed_packages",
+        "actual_mariadb_preview_does_not_relock_whole_offering_rosters",
+        "two_years_selected_including_new_historical_registration",
+        "two_independent_import_connections_one_commit_and_exact_uuid_replay",
+        "source_results_and_new_registration_not_duplicated",
+        "two_append_only_outcomes_and_work_receipts",
+        "no_invented_activity_or_announcement",
+        "new_recording_is_completed_closed_historical_year",
+        "status_verify_real_installed_evidence_and_null_marks",
+        "recover_lost_result_without_new_operation",
+        "source_outcome_matches_1",
+        "source_not_published_1",
+        "source_outcome_matches_2",
+        "source_not_published_2",
+        "separate_approval_review_covers_complete_historical_and_existing_offerings",
+        "explicit_approval_does_not_change_results_or_announcement_dates",
+        "separate_approval_verification",
+        "approved_source_pass_uses_recorded_aggregate_and_plan_hours",
+        "approved_source_failure_exception_is_not_recalculated_into_pass",
+        "mysql_source_eligibility_sql_matches_php_for_both_official_source_outcomes"
+      ],
+      "elapsed_seconds": 70.337,
+      "limits": [
+        "Two selected results exercise correctness and installed guards; this is not a full-size import benchmark.",
+        "Actual 11.4.9-MariaDB; no 10.11 claim.",
+        "No real source data or SQL dump imported."
+      ],
+      "parent_php_peak_bytes": 35651584,
+      "php_version": "8.4.14",
+      "review_contract": "shared-examination-results.review.v2",
+      "review_seconds": 3.182,
+      "server_version": "11.4.9-MariaDB",
+      "synthetic_only": true,
+      "worker_php_peak_bytes": [
+        35651584,
+        41943040
+      ]
+    }
+  },
+  "phpunit": {
+    "adjacent_academic_sources": {
+      "assertions": 320,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 61
+    },
+    "database": "in-memory SQLite; not concurrency evidence",
+    "focused_and_inherited": {
+      "assertions": 2051,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 140
+    },
+    "phpunit_version": "12.5.30",
+    "runtime_php": "8.4.14"
+  },
+  "scope": {
+    "backend_only": true,
+    "dependencies_added": false,
+    "migrations_added": false,
+    "permissions_added": false,
+    "production_connection": false,
+    "real_data_applied": false,
+    "sql_added": false
+  },
+  "snapshot_only": {
+    "authority_file_sha256": "bd328b13ec369eadb529b03433870b085ab11d2d80c93d7d2e3ba9563e55d6ce",
+    "blocker_counts": {
+      "approved_course_not_resolved": 207,
+      "approved_student_number_or_programme_changed": 60,
+      "equivalence_requires_existing_equivalence_workflow": 52,
+      "existing_registration_ambiguous": 7,
+      "explicit_absence_not_an_observed_zero": 6,
+      "physics2_explicit_exam_affairs_hold": 1,
+      "qualified_plan_course_not_resolved": 192,
+      "source_and_student_program_context_unproven": 60,
+      "student_not_found": 60
+    },
+    "counts": {
+      "administrative_number_pending": 10,
+      "excluded_student_observations": 16,
+      "held_observations": 325,
+      "new_historical_registrations_selected": 5754,
+      "observations": 14189,
+      "retained_source_attempts": 269,
+      "selected_contexts": 12700,
+      "source_without_numeric_mark": 869
+    },
+    "missing_year_rows": 15,
+    "not_write_authorization": true,
+    "original_sources_unchanged": true,
+    "php_peak_bytes": 656408576,
+    "review_file_sha256": "1b95736887fd00ccc6dc0549f735cb1d2f2ca653fdb54f3edf665451e55373d4",
+    "snapshot_sha256": "448cf074bdae3cecfa6b2324ed613008e2fad46373e9382f60ebd83ba6f5aa0b",
+    "source_file_sha256": "4dacbc901b670137fe589334953516d470aabb56d70f43c6842d6645c9d551ec",
+    "third_study_year_correction_rows": 1
+  }
+}

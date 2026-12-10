@@ -14,7 +14,7 @@ final class SharedMarkProjection
 
     public function __construct(private SharedCatalogueProjection $catalogue, private SharedExamIdentityDecisions $identities) {}
 
-    public function build(array $bundle, array $state): array
+    public function build(array $bundle, array $state, ?array $approvedAuthority = null): array
     {
         foreach (['students', 'academic_years', 'semesters', 'course_offerings', 'student_course_registrations', 'registration_statuses'] as $table) {
             if (! isset($state[$table]) || ! array_is_list($state[$table])) {
@@ -216,7 +216,7 @@ final class SharedMarkProjection
         unset($intent);
         ksort($reasons);
 
-        return CompletionData::canonical(['contract' => self::CONTRACT, 'profile' => self::PROFILE, 'bundle_hash' => CompletionData::hash($bundle),
+        $proposal = CompletionData::canonical(['contract' => self::CONTRACT, 'profile' => self::PROFILE, 'bundle_hash' => CompletionData::hash($bundle),
             'counts' => ['observations' => count($intents), 'selected_contexts' => count(array_filter($intents, fn ($i) => $i['selection'] === 'SELECTED_WHOLE_SOURCE_ROW')),
                 'held_observations' => count(array_filter($intents, fn ($i) => $i['selection'] === 'HELD')),
                 'new_historical_registrations_selected' => count(array_filter($intents, fn ($i) => $i['selection'] === 'SELECTED_WHOLE_SOURCE_ROW' && $i['context']['registration_id'] === null))],
@@ -228,6 +228,8 @@ final class SharedMarkProjection
             'source_exceptions' => 'must_use_audited_source_representation_not_ordinary_recalculation',
             'current_enrollment' => 'unchanged', 'credits' => 'qualified_source_plan_only_never_marks_G',
             'selection_policy' => 'highest_whole_numeric_source_row_within_student_subject_calendar_year_and_semester_not_across_years']);
+
+        return $approvedAuthority === null ? $proposal : app(SharedMarkAuthority::class)->project($proposal, $bundle, $state, $approvedAuthority);
     }
 
     private function code(mixed $value): string

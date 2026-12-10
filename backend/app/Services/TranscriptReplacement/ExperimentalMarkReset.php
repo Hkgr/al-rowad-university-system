@@ -96,7 +96,7 @@ final class ExperimentalMarkReset
     }
 
     /** One transaction: an interruption either commits the whole result receipt or rolls everything back. */
-    public function reset(User $actor, array $review, string $hash, string $expected, string $id, string $persistedPath, string $persistedSha): array
+    public function reset(User $actor, array $review, string $hash, string $expected, string $id, string $persistedPath, string $persistedSha, ?array $importPreflight = null): array
     {
         $this->authorize($actor);
         if (! Str::isUuid($id) || ! ctype_digit($expected) || ! hash_equals(CompletionData::hash($review), $hash)
@@ -106,6 +106,18 @@ final class ExperimentalMarkReset
         }
         $intent = ['actor_id' => (int) $actor->getKey(), 'bundle_hash' => $review['bundle_hash'],
             'review_hash' => $hash, 'expected_revision' => $expected, 'backup_sha256' => $persistedSha];
+        if ($importPreflight !== null) {
+            if (($importPreflight['contract'] ?? null) !== SharedMarkImport::PREFLIGHT
+                || ($importPreflight['actor_id'] ?? null) !== (int) $actor->getKey()
+                || ($importPreflight['expected_revision'] ?? null) !== $expected
+                || ($importPreflight['bundle_hash'] ?? null) !== $review['bundle_hash']
+                || ($importPreflight['reset_review_hash'] ?? null) !== $hash
+                || ($importPreflight['status'] ?? null) !== 'REVIEW_REQUIRED'
+                || ($importPreflight['proposal']['counts']['selected_contexts'] ?? 0) < 1) {
+                $this->fail('import_preflight_invalid');
+            }
+            $intent['import_preflight_hash'] = CompletionData::hash($importPreflight);
+        }
 
         return $this->catalogue->run(function () use ($actor, $review, $hash, $expected, $id, $intent, $persistedPath, $persistedSha) {
             $this->authorize($actor);

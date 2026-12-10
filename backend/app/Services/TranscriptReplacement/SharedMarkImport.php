@@ -37,21 +37,58 @@ final class SharedMarkImport
 {
     public const REVIEW = 'shared-examination-results.review.v2';
 
+    public const APPROVED_REVIEW = 'shared-examination-results.review.v3';
+
+    public const PREFLIGHT = 'shared-examination-results.preflight.v1';
+
+    public const APPEND_REVIEW = 'shared-examination-results.append-review.v1';
+
     public function __construct(private ExperimentalMarkReset $reset, private SharedMarkProjection $projection,
         private AcademicCatalogTransaction $catalogue, private CompletionReceipts $receipts,
         private CourseOfferingContextService $contexts, private RegistrationService $registrations) {}
 
-    public function preview(User $actor, array $bundle, string $resetId): array
+    public function preview(User $actor, array $bundle, string $resetId, ?array $authority = null): array
+    {
+        return $this->review($actor, $bundle, $resetId, $authority, false);
+    }
+
+    public function preflight(User $actor, array $bundle, array $authority): array
+    {
+        return $this->review($actor, $bundle, null, $authority, true);
+    }
+
+    public function appendPreview(User $actor, array $bundle, string $previousImport, array $authority): array
+    {
+        return $this->review($actor, $bundle, null, $authority, false, $previousImport);
+    }
+
+    private function review(User $actor, array $bundle, ?string $resetId, ?array $authority, bool $beforeReset, ?string $previousImport = null): array
     {
         $this->reset->authorize($actor);
 
-        return $this->catalogue->snapshot(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $resetId) {
+        return $this->catalogue->snapshot(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $resetId, $authority, $beforeReset, $previousImport) {
             $this->reset->authorize($actor);
-            if ($this->reset->status($actor, $resetId)['bundle_hash'] !== CompletionData::hash($bundle)) {
-                $this->fail('reset_source_does_not_match');
-            }
-            if ($this->reset->verify($actor, $resetId)['status'] !== 'VERIFIED') {
-                $this->fail('reset_no_longer_matches');
+            $resetReview = null;
+            $previous = null;
+            if ($previousImport !== null) {
+                $previous = $this->status($actor, $previousImport);
+                $receipt = $this->receipts->find('shared_marks_result', $previousImport);
+                if ($receipt['value']['intent']['bundle_hash'] !== CompletionData::hash($bundle)
+                    || $this->verify($actor, $previousImport)['status'] !== 'VERIFIED') {
+                    $this->fail('previous_import_changed');
+                }
+            } elseif ($beforeReset) {
+                $resetReview = $this->reset->preview($actor, CompletionData::hash($bundle));
+                if ($resetReview['blockers'] !== []) {
+                    $this->fail('reset_preflight_blocked');
+                }
+            } else {
+                if ($this->reset->status($actor, $resetId)['bundle_hash'] !== CompletionData::hash($bundle)) {
+                    $this->fail('reset_source_does_not_match');
+                }
+                if ($this->reset->verify($actor, $resetId)['status'] !== 'VERIFIED') {
+                    $this->fail('reset_no_longer_matches');
+                }
             }
             HistoricalExamSchema::requireReady();
             if (IncompleteOutcomeGuard::installed()) {
@@ -59,7 +96,24 @@ final class SharedMarkImport
             }
             AcademicPlanContext::assertReady();
             $state = app(ExamDatabase::class)->read($actor);
-            $proposal = $this->projection->build($bundle, $state);
+            $holdStates = [];
+            if ($authority !== null && $authority['held_students'] !== []) {
+                $studentStatuses = DB::table('student_statuses')->pluck('status_code', 'student_status_id')->all();
+                $studentsByNumber = array_column($state['students'], null, 'student_number');
+                foreach ($authority['held_students'] as $number => $hold) {
+                    $student = $studentsByNumber[$number] ?? null;
+                    // Import exclusion is immediate; an administrative status change is a
+                    // separate reviewed operation and must never bypass ongoing-work guards.
+                    $current = $studentStatuses[$student['student_status_id'] ?? ''] ?? null;
+                    $holdStates[] = ['student_number' => $number, 'current_status_code' => $current,
+                        'requested_status_code' => 'frozen', 'source_observations_excluded' => true,
+                        'status_action' => $current === 'frozen' ? 'ALREADY_FROZEN' : 'PENDING_SEPARATE_REVIEW'];
+                }
+            }
+            $proposal = $this->projection->build($bundle, $state, $authority);
+            if ($previous !== null) {
+                $proposal = $this->excludePreviouslyImported($proposal, $previous);
+            }
             $targets = array_values(array_map(fn ($i) => $i['context'], array_filter($proposal['intents'], fn ($i) => $i['selection'] === 'SELECTED_WHOLE_SOURCE_ROW')));
             $batch = $this->contexts->manualRecordingBatchForRoot($actor, $targets);
             $checkedOfferings = [];
@@ -73,7 +127,7 @@ final class SharedMarkImport
                     if (isset($batch['errors'][$key])) {
                         throw new GradeException('Historical recording context is unavailable.', status: 409, errorCode: $batch['errors'][$key]);
                     }
-                    $proof = $this->context($c, $state, $batch['contexts'][$key] ?? null, $checkedOfferings);
+                    $proof = $this->context($c, $state, $batch['contexts'][$key] ?? null, $checkedOfferings, $beforeReset);
                     $intent['recording_context'] = $proof;
                 } catch (\Throwable $e) {
                     if (! $e instanceof RegistrationException && ! $e instanceof GradeException
@@ -96,7 +150,18 @@ final class SharedMarkImport
             $proposal['official_publication'] = false;
             $proposal['status'] = 'LIVE_REVIEW_REQUIRED';
 
-            return CompletionData::canonical(['contract' => self::REVIEW, 'actor_id' => (int) $actor->getKey(),
+            $extra = $authority === null ? [] : ['approved_authority' => $authority, 'approved_authority_hash' => CompletionData::hash($authority),
+                'student_hold_status' => $holdStates];
+            if ($previous !== null) {
+                $extra += ['previous_import_operation_id' => $previousImport, 'previous_import_result_hash' => CompletionData::hash($previous),
+                    'inherited_imported_results' => count($previous['results'])];
+            }
+            if ($beforeReset) {
+                $extra += ['reset_review_hash' => CompletionData::hash($resetReview), 'reset_counts' => $resetReview['counts'],
+                    'write_authorization' => false, 'revalidate_after_reset' => true];
+            }
+
+            return CompletionData::canonical($extra + ['contract' => $previous !== null ? self::APPEND_REVIEW : ($beforeReset ? self::PREFLIGHT : ($authority === null ? self::REVIEW : self::APPROVED_REVIEW)), 'actor_id' => (int) $actor->getKey(),
                 'source_outcome_authority' => SharedExaminationOutcome::AUTHORITY, 'bundle_hash' => CompletionData::hash($bundle),
                 'reset_operation_id' => $resetId, 'expected_revision' => $this->catalogue->revision(),
                 'recording_date_basis' => 'actual_execution_date_not_invented_historical_date', 'proposal' => $proposal,
@@ -106,7 +171,7 @@ final class SharedMarkImport
         }));
     }
 
-    private function context(array $c, array $state, ?array $identity, array &$checkedOfferings): array
+    private function context(array $c, array $state, ?array $identity, array &$checkedOfferings, bool $beforeReset = false): array
     {
         if ($c['registration_id'] !== null) {
             $r = StudentCourseRegistration::with('courseOffering')->findOrFail($c['registration_id']);
@@ -128,7 +193,7 @@ final class SharedMarkImport
             $proof = $identity['evidence'];
         }
         if ($offering && ! isset($checkedOfferings[$offering->getKey()])) {
-            if (! in_array($offering->status, ['open', 'closed'], true) || app(GradeService::class)->isOfficiallyApprovedOffering($offering)) {
+            if (! in_array($offering->status, ['open', 'closed'], true) || (! $beforeReset && app(GradeService::class)->isOfficiallyApprovedOffering($offering))) {
                 $this->fail('offering_approved_or_ineligible');
             }
             // Same canonical availability decision, once per offering in this fenced read.
@@ -145,15 +210,29 @@ final class SharedMarkImport
     public function apply(User $actor, array $bundle, array $review, string $hash, string $expected, string $id, array $artifacts): array
     {
         $this->reset->authorize($actor);
-        if (! Str::isUuid($id) || ! ctype_digit($expected) || ($review['contract'] ?? null) !== self::REVIEW
+        if (! Str::isUuid($id) || ! ctype_digit($expected) || ! in_array($review['contract'] ?? null, [self::REVIEW, self::APPROVED_REVIEW, self::APPEND_REVIEW], true)
             || ($review['actor_id'] ?? null) !== (int) $actor->getKey() || ($review['expected_revision'] ?? null) !== $expected
             || ($review['bundle_hash'] ?? null) !== CompletionData::hash($bundle) || ! hash_equals($hash, CompletionData::hash($review))) {
             $this->fail('review_invalid');
         }
         $intent = ['actor_id' => (int) $actor->getKey(), 'bundle_hash' => $review['bundle_hash'], 'review_hash' => $hash,
             'expected_revision' => $expected, 'reset_operation_id' => $review['reset_operation_id'], 'artifacts' => array_column($artifacts, 'sha256', 'name')];
+        $authority = $review['contract'] !== self::REVIEW ? ($review['approved_authority'] ?? null) : null;
+        $parent = $review['contract'] === self::APPEND_REVIEW ? ($review['previous_import_operation_id'] ?? null) : null;
+        if ($review['contract'] !== self::REVIEW) {
+            if (! is_array($authority) || ($review['approved_authority_hash'] ?? null) !== CompletionData::hash($authority)) {
+                $this->fail('approved_authority_invalid');
+            }
+            $intent['approved_authority_hash'] = CompletionData::hash($authority);
+        }
+        if ($parent !== null) {
+            $intent['previous_import_operation_id'] = $parent;
+            $intent['previous_import_result_hash'] = $review['previous_import_result_hash'];
+        } elseif ($review['contract'] === self::APPEND_REVIEW) {
+            $this->fail('previous_import_invalid');
+        }
 
-        return $this->catalogue->run(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $review, $hash, $expected, $id, $intent, $artifacts) {
+        return $this->catalogue->run(fn () => TransactionSchemaProof::within(function () use ($actor, $bundle, $review, $hash, $expected, $id, $intent, $artifacts, $authority, $parent) {
             $this->reset->authorize($actor);
             if ($saved = $this->receipts->find('shared_marks_result', $id)) {
                 if ($saved['actor_id'] !== (int) $actor->getKey() || CompletionData::hash($saved['value']['intent']) !== CompletionData::hash($intent)) {
@@ -181,7 +260,8 @@ final class SharedMarkImport
                 DB::table($table)->select($pk)->orderBy($pk)->lockForUpdate()->get();
             }
             // A single full revalidation before writes, never once for each imported action.
-            $fresh = $this->preview($actor, $bundle, $review['reset_operation_id']);
+            $fresh = $parent === null ? $this->preview($actor, $bundle, $review['reset_operation_id'], $authority)
+                : $this->appendPreview($actor, $bundle, $parent, $authority);
             if ($fresh['status'] !== 'REVIEW_REQUIRED' || ! hash_equals($hash, CompletionData::hash($fresh))) {
                 $this->fail('review_changed');
             }
@@ -205,18 +285,73 @@ final class SharedMarkImport
                 $this->fail('preserved_academic_evidence_changed');
             }
             $this->assertArtifacts($artifacts);
-            $result = CompletionData::canonical(['operation_id' => $id,
+            $newCount = count($results);
+            $newRegistrationCount = count(array_filter($results, fn ($r) => $r['created_registration']));
+            if ($parent !== null) {
+                $results = [...$this->status($actor, $parent)['results'], ...$results];
+            }
+            $extra = $parent === null ? [] : ['previous_import_operation_id' => $parent, 'newly_imported_results' => $newCount,
+                'inherited_imported_results' => count($results) - $newCount];
+            $result = CompletionData::canonical($extra + ['operation_id' => $id,
                 'status' => $fresh['proposal']['counts']['held_observations'] > 0 ? 'PARTIAL_IMPORTED_PENDING_APPROVAL' : 'IMPORTED_PENDING_APPROVAL',
                 'counts' => $fresh['proposal']['counts'], 'imported_results' => count($results), 'results' => $results,
                 'held_observations' => $fresh['proposal']['counts']['held_observations'], 'blocker_counts' => $fresh['proposal']['blocker_counts'],
                 'revision_before' => $expected, 'revision_after' => $this->catalogue->revision(),
                 'official_approvals_created' => 0, 'result_announcements_created' => 0, 'student_component_marks_created' => 0,
-                'new_historical_registrations' => count(array_filter($results, fn ($r) => $r['created_registration'])),
+                'new_historical_registrations' => $newRegistrationCount,
                 'new_registrations' => 'completed_historical_recording_not_current_enrollment', 'preserved' => $preserved]);
             $this->receipts->put($actor, 'shared_marks_result', $id, ['intent' => $intent, 'result' => $result]);
 
             return $result;
         }));
+    }
+
+    private function semanticBinding(array $intent): string
+    {
+        return CompletionData::hash(['context' => array_intersect_key($intent['context'], array_flip(['student_id', 'academic_program_id', 'course_id', 'academic_year_id', 'semester_id'])),
+            'course_id' => $intent['target']['course_id'], 'credits' => $intent['target']['credit_hours'],
+            'source_row_hash' => $intent['source_row_hash'], 'source_values' => $intent['source_values'],
+            'total' => $intent['total_cents'], 'coursework' => $intent['coursework_cents'], 'exam' => $intent['examination_cents'],
+            'outcome' => $intent['outcome'] ?? $intent['canonical_outcome']]);
+    }
+
+    private function bindingKey(array $context): string
+    {
+        return implode(':', array_map(fn ($field) => $context[$field], ['student_id', 'academic_program_id', 'course_id', 'academic_year_id', 'semester_id']));
+    }
+
+    private function excludePreviouslyImported(array $proposal, array $previous): array
+    {
+        $bindings = [];
+        foreach (array_chunk(array_column($previous['results'], 'work_item_id'), 200) as $workIds) {
+            foreach (DB::table(HistoricalExamSchema::WORK)->whereIn('work_item_id', $workIds)->get(['proposal']) as $row) {
+                $work = json_decode($row->proposal, true, flags: JSON_THROW_ON_ERROR);
+                $e = $work['source_evidence'];
+                $key = $this->bindingKey($e['context']);
+                $bindings[$key] = $this->semanticBinding($e);
+            }
+        }
+        $already = 0;
+        foreach ($proposal['intents'] as &$intent) {
+            if ($intent['selection'] !== 'SELECTED_WHOLE_SOURCE_ROW') {
+                continue;
+            }
+            $key = $this->bindingKey($intent['context']);
+            if (isset($bindings[$key])) {
+                if ($bindings[$key] === $this->semanticBinding($intent)) {
+                    $intent['selection'] = 'ALREADY_IMPORTED';
+                    $already++;
+                } else {
+                    $intent['selection'] = 'HELD';
+                    $intent['blockers'][] = 'previous_import_outcome_requires_correction_review';
+                    $proposal['blocker_counts']['previous_import_outcome_requires_correction_review'] = ($proposal['blocker_counts']['previous_import_outcome_requires_correction_review'] ?? 0) + 1;
+                }
+            }
+        }
+        unset($intent);
+        $proposal['counts']['already_imported'] = $already;
+
+        return $proposal;
     }
 
     private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now): array
@@ -273,7 +408,7 @@ final class SharedMarkImport
         ], 'student_course_result_id');
         DB::table('student_course_registrations')->where('student_course_registration_id', $r->getKey())->update(['result_status_id' => $status, 'updated_at' => $now]);
         DB::table(HistoricalExamSchema::CREDITS)->insert(['student_course_registration_id' => $r->getKey(), 'revision' => 1,
-            'credit_hours' => $a['target']['credit_hours'], 'basis' => 'reviewed_shared_source_plan', 'work_item_id' => $work,
+            'credit_hours' => $a['target']['credit_hours'], 'basis' => ($a['target']['credit_basis'] ?? 'source_plan') === 'historical_snapshot' ? 'reviewed_shared_historical_snapshot' : 'reviewed_shared_source_plan', 'work_item_id' => $work,
             'operation_id' => $operation, 'action_id' => $action, 'source_hash' => $sourceHash, 'actor_user_id' => $actor->getKey(), 'created_at' => $now]);
         $after = ['snapshot' => HistoricalOutcomeGuard::snapshot((int) $r->getKey()),
             'registration_full' => StudentCourseRegistration::findOrFail($r->getKey())->getAttributes(), 'shared_source_outcome' => $sourceEvidence];
@@ -305,7 +440,10 @@ final class SharedMarkImport
                 'components' => [], 'missing_component_ids' => [], 'breakdown_complete' => false, 'representation' => 'aggregate_coursework_internal_breakdown_unavailable'];
         }
 
-        return ['shared_replacement_profile' => SharedExaminationOutcome::CONTRACT, 'source_evidence' => $e, 'action' => [
+        $extra = isset($a['source_attempts']) ? ['source_attempts' => $a['source_attempts'],
+            'source_attempt_storage' => 'independent_source_attempts_one_selected_canonical_result_no_invented_exam_dates'] : [];
+
+        return $extra + ['shared_replacement_profile' => $e['contract'], 'source_evidence' => $e, 'action' => [
             'classification' => 'reviewed_shared_source_outcome', 'source_values' => $a['source_values'],
             'component_mapping' => ['groups' => $groups], 'absence_evidence' => [], 'effective_final_absence' => false, 'ordinary_ungraded' => false,
             'baseline' => ['student' => $student->getAttributes(), 'course' => $course->getAttributes()], 'period' => [

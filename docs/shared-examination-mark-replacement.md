@@ -1,5 +1,10 @@
 # Two-stage shared-workbook mark replacement
 
+The opt-in [approved-decision workflow](shared-mark-approved-authority.md) adds
+source-bound authority, a pre-reset import preflight, separate administrative
+holds and safe append-before-publication. Use that guide for newly reviewed
+decisions; the original contracts and receipts described below remain readable.
+
 ## Authority and release boundary
 
 The user declared **all current database marks experimental**, selected

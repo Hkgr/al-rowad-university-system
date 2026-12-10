@@ -2,10 +2,12 @@
 
 /** Full-size synthetic source, never a university dump or workbook. Explicit fresh-database harness only. */
 use App\Models\User;
+use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Support\HistoricalExamSchema;
@@ -123,13 +125,28 @@ CompletionFiles::write($output.'/scale-source.json', $bundle);
 $bundle = json_decode(file_get_contents($output.'/scale-source.json'), true, flags: JSON_THROW_ON_ERROR);
 $actor = User::findOrFail(1);
 $reset = app(ExperimentalMarkReset::class);
+$authority = null;
+$preflight = null;
+if (getenv('MARK_IMPORT_APPROVED_AUTHORITY') === '1') {
+    $authority = $phase('compile_approved_authority', fn () => app(SharedMarkAuthorityCompiler::class)->compile($bundle,
+        app(ExamDatabase::class)->read($actor), ['contract' => SharedMarkAuthorityCompiler::DECISIONS,
+            'bundle_hash' => CompletionData::hash($bundle), 'plan_is_authoritative' => true,
+            'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []], str_repeat('b', 64)));
+    CompletionFiles::write($output.'/approved-authority.json', $authority);
+    $authority = json_decode(file_get_contents($output.'/approved-authority.json'), true, flags: JSON_THROW_ON_ERROR);
+    $preflight = $phase('preflight_before_reset', fn () => app(SharedMarkImport::class)->preflight($actor, $bundle, $authority));
+    CompletionFiles::write($output.'/preflight-before-reset.json', $preflight);
+    if ($preflight['proposal']['counts']['selected_contexts'] !== $n) {
+        throw new RuntimeException('Approved preflight did not select the synthetic source.');
+    }
+}
 $r = $phase('reset_preview', fn () => $reset->preview($actor, CompletionData::hash($bundle)));
 CompletionFiles::write($output.'/scale-reset-review.json', $r);
 $resetId = (string) Str::uuid();
 CompletionFiles::write($output.'/scale-reset-operation.json', ['operation_id' => $resetId, 'review_hash' => CompletionData::hash($r), 'expected_revision' => $r['expected_revision']]);
-$phase('reset', fn () => $reset->reset($actor, $r, CompletionData::hash($r), $r['expected_revision'], $resetId, $output.'/scale-reset-review.json', hash_file('sha256', $output.'/scale-reset-review.json')));
+$phase('reset', fn () => $reset->reset($actor, $r, CompletionData::hash($r), $r['expected_revision'], $resetId, $output.'/scale-reset-review.json', hash_file('sha256', $output.'/scale-reset-review.json'), $preflight));
 $service = app(SharedMarkImport::class);
-$review = $phase('import_preview', fn () => $service->preview($actor, $bundle, $resetId));
+$review = $phase('import_preview', fn () => $service->preview($actor, $bundle, $resetId, $authority));
 if ($review['proposal']['counts']['selected_contexts'] !== $n || $review['proposal']['counts']['held_observations'] !== 0) {
     throw new RuntimeException('Synthetic scale is not wholly selected: '.CompletionData::json($review['proposal']['counts']));
 }
@@ -183,6 +200,7 @@ $report = ['server_version' => DB::selectOne('SELECT VERSION() v')->v, 'php_vers
     'observations' => $n, 'imported_results' => $result['imported_results'], 'new_historical_registrations' => $result['new_historical_registrations'],
     'students' => $studentCount, 'courses' => $courseCount, 'offering_contexts' => DB::table('course_offerings')->count(), 'calendar_years' => 2, 'semesters_per_year' => 2,
     'source_bytes' => filesize($output.'/scale-source.json'), 'review_bytes' => filesize($output.'/scale-import-review.json'), 'phases' => $phases,
+    'review_contract' => $review['contract'], 'approved_authority' => $authority !== null,
     'interruption' => ['uncommitted_actions' => min(100, $n - 1), 'fully_rolled_back' => true, 'same_persisted_uuid_and_original_review_reused' => true],
     'approved_offerings' => $approved['approved_offerings'], 'elapsed_seconds' => round(microtime(true) - $start, 3),
     'php_peak_bytes' => memory_get_peak_usage(true), 'memory_limit' => ini_get('memory_limit'),

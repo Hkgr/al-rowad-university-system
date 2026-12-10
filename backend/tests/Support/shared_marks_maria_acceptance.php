@@ -6,10 +6,12 @@ use App\Models\StudentCourseRegistration;
 use App\Models\User;
 use App\Services\AcademicCatalogTransaction;
 use App\Services\GradeService;
+use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Support\HistoricalExamSchema;
@@ -63,8 +65,9 @@ $check(! HistoricalExamSchema::ready(), 'no_cached_schema_proof_survives_transac
 DB::unprepared('CREATE OR REPLACE TRIGGER hx_history_0_u BEFORE '.$operationType.' ON '.$target.' FOR EACH ROW '.$body);
 $check(HistoricalExamSchema::ready(), 'exact_known_trigger_restored_without_changing_history');
 $workbook = $output.'/synthetic-shared.xlsm';
+$anchorTest = getenv('MARK_IMPORT_ANCHOR_TEST') === '1';
 $workbookHash = TranscriptReplacementFixture::writeShared($workbook, [
-    2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'SYNTHETIC', 'K' => '30', 'L' => '50', 'Q' => '50', 'R' => '80', 'S' => 'ناجح'],
+    2 => ['B' => $anchorTest ? null : '2025/2026', 'E' => $anchorTest ? '5' : '3', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'SYNTHETIC', 'K' => '30', 'L' => '50', 'Q' => '50', 'R' => '80', 'S' => 'ناجح'],
     3 => ['B' => '2024/2025', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'SYNTHETIC', 'K' => '30', 'L' => '50', 'Q' => '50', 'R' => '80', 'S' => 'راسب'],
 ], false, [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
 $source = app(SharedExamWorkbookSource::class)->prepare($workbook, $workbookHash);
@@ -72,11 +75,26 @@ CompletionFiles::write($output.'/source.json', $source);
 $source = json_decode(file_get_contents($output.'/source.json'), true, flags: JSON_THROW_ON_ERROR);
 $actor = User::findOrFail(1);
 $reset = app(ExperimentalMarkReset::class);
+$authority = null;
+$preflight = null;
+if (getenv('MARK_IMPORT_APPROVED_AUTHORITY') === '1') {
+    $authority = app(SharedMarkAuthorityCompiler::class)->compile($source, app(ExamDatabase::class)->read($actor),
+        ['contract' => SharedMarkAuthorityCompiler::DECISIONS, 'bundle_hash' => CompletionData::hash($source),
+            'plan_is_authoritative' => true, 'allow_historical_snapshot_hours' => true, 'held_students' => [],
+            'missing_years' => $anchorTest ? ['2' => '2025-2026'] : [],
+            'enrollment_anchor_years' => $anchorTest ? ['SYNTHETIC' => '2023-2024'] : []], str_repeat('b', 64));
+    CompletionFiles::write($output.'/approved-authority.json', $authority);
+    $authority = json_decode(file_get_contents($output.'/approved-authority.json'), true, flags: JSON_THROW_ON_ERROR);
+    $logs = DB::table('user_activity_logs')->count();
+    $preflight = app(SharedMarkImport::class)->preflight($actor, $source, $authority);
+    $check($preflight['proposal']['counts']['selected_contexts'] === 2 && DB::table('user_activity_logs')->count() === $logs,
+        'persisted_authority_preflight_reads_existing_marks_without_mutation');
+}
 $before = $reset->preview($actor, CompletionData::hash($source));
 $check($before['blockers'] === [], 'actual_installed_lifecycle_and_evidence_allow_only_unowned_experimental_reset');
 CompletionFiles::write($output.'/reset-review.json', $before);
 $resetId = (string) Str::uuid();
-$reset->reset($actor, $before, CompletionData::hash($before), $before['expected_revision'], $resetId, $output.'/reset-review.json', hash_file('sha256', $output.'/reset-review.json'));
+$reset->reset($actor, $before, CompletionData::hash($before), $before['expected_revision'], $resetId, $output.'/reset-review.json', hash_file('sha256', $output.'/reset-review.json'), $preflight);
 $check($reset->verify($actor, $resetId)['status'] === 'VERIFIED', 'reset_on_real_installed_packages');
 $service = app(SharedMarkImport::class);
 $reviewStart = microtime(true);
@@ -87,10 +105,15 @@ DB::listen(function ($q) use (&$readingPreview, &$rosterReadLocks) {
         $rosterReadLocks[] = $q->sql;
     }
 });
-$review = $service->preview($actor, $source, $resetId);
+$review = $service->preview($actor, $source, $resetId, $authority);
 $readingPreview = false;
 $check($rosterReadLocks === [], 'actual_mariadb_preview_does_not_relock_whole_offering_rosters');
 $check($review['proposal']['counts']['selected_contexts'] === 2, 'two_years_selected_including_new_historical_registration');
+if ($anchorTest) {
+    $anchored = array_values(array_filter($review['proposal']['intents'], fn ($i) => $i['source_reference']['row'] === 2))[0];
+    $check($anchored['source_year'] === null && $anchored['context']['academic_year_id'] === 1
+        && $anchored['approved_year']['enrollment_anchor_year'] === '2023-2024', 'term_five_records_third_enrollment_year_without_rewriting_source');
+}
 CompletionFiles::write($output.'/import-review.json', $review);
 $reviewSeconds = microtime(true) - $reviewStart;
 $operation = (string) Str::uuid();
@@ -147,6 +170,8 @@ foreach (['a', 'b'] as $suffix) {
     $peak[] = $summary['php_peak_bytes'];
 }
 $report = ['server_version' => DB::selectOne('SELECT VERSION() v')->v, 'php_version' => PHP_VERSION,
+    'review_contract' => $review['contract'], 'approved_authority' => $authority !== null,
+    'enrollment_anchor_test' => $anchorTest,
     'check_count' => count($checks), 'checks' => $checks, 'synthetic_only' => true,
     'review_seconds' => round($reviewSeconds, 3), 'apply_replay_seconds' => round(microtime(true) - $applyStart, 3),
     'elapsed_seconds' => round(microtime(true) - $start, 3), 'parent_php_peak_bytes' => memory_get_peak_usage(true), 'worker_php_peak_bytes' => $peak,
