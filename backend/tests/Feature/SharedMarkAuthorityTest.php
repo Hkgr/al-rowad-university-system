@@ -124,4 +124,24 @@ final class SharedMarkAuthorityTest extends TestCase
         $this->assertSame(411, $authority['rows'][2]['course']['course_id']);
         $this->assertSame([], app(SharedMarkProjection::class)->build($source, $state, $authority)['intents'][0]['blockers']);
     }
+
+    public function test_missing_fifth_term_year_uses_third_study_year_from_the_approved_enrollment_anchor(): void
+    {
+        [$source, $state, $decisions] = self::fixture([['B' => '', 'E' => '5']]);
+        $source['held_marks'][0]['study_period'] = ['ordinal_term' => 5, 'study_year' => 3, 'semester_in_study_year' => 1];
+        $state['students'][0]['enrollment_date'] = '2023-12-10';
+        $decisions['bundle_hash'] = CompletionData::hash($source);
+        $decisions['enrollment_anchor_years'] = ['SYNTHETIC' => '2023-2024'];
+        $decisions['missing_years'] = ['2' => '2025-2026'];
+        $authority = $this->authority($source, $state, $decisions);
+        $result = app(SharedMarkProjection::class)->build($source, $state, $authority);
+        $this->assertSame(1, $result['intents'][0]['context']['academic_year_id']);
+        $this->assertSame('2025-2026', $result['intents'][0]['approved_year']['year']);
+        $this->assertNull($result['intents'][0]['source_year']);
+        $authority['rows'][2]['missing_year']['year'] = '2023-2024';
+        $this->assertContains('approved_enrollment_year_changed', app(SharedMarkProjection::class)->build($source, $state, $authority)['intents'][0]['blockers']);
+        $decisions['missing_years']['2'] = '2023-2024';
+        $this->expectException(\InvalidArgumentException::class);
+        $this->authority($source, $state, $decisions);
+    }
 }

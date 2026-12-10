@@ -1,7 +1,9 @@
 <?php
 
 /** Fresh synthetic fixture only; exercises immutable persisted v3/append reviews and independent connections. */
+use App\Models\Student;
 use App\Models\User;
+use App\Services\GradeService;
 use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
@@ -20,6 +22,10 @@ $start = microtime(true);
 SharedMarkMariaFixture::initialize();
 DB::table('students')->insert(['student_id' => 2, 'student_number' => 'SYN-SECOND', 'academic_program_id' => 1,
     'current_academic_level_id' => 1, 'first_name' => 'Synthetic', 'last_name' => 'Second', 'enrollment_date' => '2023-12-01']);
+DB::table('courses')->insert(['course_id' => 414, 'course_code' => 'HIST414', 'course_name' => 'Synthetic historical subject',
+    'credit_hours' => 2, 'theoretical_hours' => 1, 'practical_hours' => 1]);
+DB::table('course_departments')->insert(['course_id' => 414, 'department_id' => 1, 'is_primary' => true]);
+DB::table('program_courses')->insert(['course_id' => 414, 'academic_program_id' => 1, 'academic_level_id' => 1, 'recommended_semester_id' => 1]);
 $checks = [];
 $check = function (bool $ok, string $label) use (&$checks) {
     if (! $ok) {
@@ -33,6 +39,8 @@ foreach ([2 => ['SYNTHETIC', '50', '80'], 3 => ['SYN-SECOND', '45', '75']] as $r
     $rows[$row] = ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
         'I' => $number, 'K' => '30', 'L' => $exam, 'Q' => $exam, 'R' => $total, 'S' => 'ناجح'];
 }
+$rows[3]['F'] = 'HIST414';
+$rows[3]['H'] = 'Synthetic historical subject';
 $sha = TranscriptReplacementFixture::writeShared($workbook, $rows, false,
     [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
 $source = app(SharedExamWorkbookSource::class)->prepare($workbook, $sha);
@@ -43,6 +51,8 @@ $actor = User::findOrFail(1);
 $authority = app(SharedMarkAuthorityCompiler::class)->compile($source, app(ExamDatabase::class)->read($actor),
     ['contract' => SharedMarkAuthorityCompiler::DECISIONS, 'bundle_hash' => CompletionData::hash($source),
         'plan_is_authoritative' => true, 'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []], str_repeat('b', 64));
+$check($authority['rows'][3]['course']['credit_basis'] === 'historical_snapshot'
+    && $authority['rows'][3]['course']['credit_hours'] === 2, 'absent_plan_subject_uses_proven_snapshot_hours_without_adding_plan_rows');
 $partial = $authority;
 unset($partial['rows'][3]['course']);
 $service = app(SharedMarkImport::class);
@@ -88,7 +98,7 @@ $read = fn ($name) => json_decode(file_get_contents($output.'/'.$name), true, fl
 $a = $read('append-a.json');
 $check($a === $read('append-b.json') && $a['newly_imported_results'] === 1 && $a['inherited_imported_results'] === 1,
     'same_uuid_returns_identical_full_chain_without_duplicate_actions');
-$check($oldResult === (array) DB::table('student_course_results')->where('student_course_registration_id', 1)->first(), 'first_official_result_values_are_unchanged');
+$check($oldResult === (array) DB::table('student_course_results')->where('student_course_registration_id', 1)->first(), 'first_canonical_result_values_are_unchanged');
 $check($oldOutcome === DB::table(HistoricalExamSchema::OUTCOMES)->orderBy('historical_outcome_id')->limit(1)->get()->toJson(), 'first_outcome_receipt_is_unchanged');
 foreach (['student_course_results', HistoricalExamSchema::WORK, HistoricalExamSchema::OUTCOMES, HistoricalExamSchema::CREDITS] as $table) {
     $check(DB::table($table)->count() === 2, 'exactly_two_'.$table);
@@ -96,10 +106,12 @@ foreach (['student_course_results', HistoricalExamSchema::WORK, HistoricalExamSc
 $check($service->verify($actor, $operation)['status'] === 'VERIFIED', 'append_status_verifies_full_inherited_and_new_chain');
 $publisher = app(SharedMarkPublication::class);
 $approval = $publisher->preview($actor, $operation);
-$check(count($approval['eligible_offerings']) === 1 && $approval['blocked_offerings'] === [], 'full_roster_approval_sees_inherited_import_results');
+$check(count($approval['eligible_offerings']) === 2 && $approval['blocked_offerings'] === [], 'full_roster_approval_sees_inherited_import_results');
 $approvalId = (string) Str::uuid();
 $publisher->approve($actor, $approval, CompletionData::hash($approval), $approval['expected_revision'], $approvalId);
 $check($publisher->verify($actor, $approvalId)['status'] === 'VERIFIED', 'separate_approval_after_append_verifies');
+$check(app(GradeService::class)->calculateGpa(Student::findOrFail(2), 1, 1)['total_included_credit_hours'] === 2,
+    'official_historical_snapshot_credit_basis_contributes_verified_gpa_hours');
 $check(hash_file('sha256', $output.'/source.json') === $sourceSha && hash_file('sha256', $workbook) === $sha, 'immutable_source_artifacts_unchanged');
 $report = ['server_version' => DB::selectOne('SELECT VERSION() v')->v, 'php_version' => PHP_VERSION, 'synthetic_only' => true,
     'checks' => $checks, 'check_count' => count($checks), 'elapsed_seconds' => round(microtime(true) - $start, 3), 'php_peak_bytes' => memory_get_peak_usage(true)];

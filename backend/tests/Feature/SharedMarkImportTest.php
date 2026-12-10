@@ -159,7 +159,12 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
 
     public function test_historical_shared_replacement_actual_commands_prepare_preflight_reset_import_and_recover(): void
     {
-        $p = $this->prepared();
+        if (! Schema::hasColumn('students', 'enrollment_date')) {
+            Schema::table('students', fn (Blueprint $t) => $t->date('enrollment_date')->nullable());
+        }
+        DB::table('students')->where('student_id', 2)->update(['enrollment_date' => '2023-12-10']);
+        $p = $this->prepared([3 => ['B' => null, 'E' => '5', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
         $state = app(ExamDatabase::class)->read($p[1]);
         $state['student_statuses'] = [['student_status_id' => 1, 'status_code' => 'active']];
         $snapshot = $this->path('-synthetic.sql');
@@ -177,7 +182,8 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         $decisions = $this->path('-decisions.json');
         CompletionFiles::write($decisions, ['contract' => SharedMarkAuthorityCompiler::DECISIONS,
             'bundle_hash' => CompletionData::hash($p[2]), 'plan_is_authoritative' => true,
-            'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []]);
+            'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => ['3' => '2025-2026'],
+            'enrollment_anchor_years' => ['S2' => '2023-2024']]);
         $authority = $this->path('-authority.json');
         $queries = 0;
         DB::listen(function () use (&$queries) {
@@ -207,6 +213,9 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', $base + $auth + [
             'action' => 'preview', '--reset-operation-id' => $resetId, '--output' => $reviewFile]), Artisan::output());
         $review = json_decode(file_get_contents($reviewFile), true, flags: JSON_THROW_ON_ERROR);
+        $anchored = array_values(array_filter($review['proposal']['intents'], fn ($i) => $i['source_reference']['row'] === 3))[0];
+        $this->assertSame(1, $anchored['context']['academic_year_id']);
+        $this->assertNull($anchored['source_year']);
         $operation = (string) Str::uuid();
         $args = $base + ['action' => 'apply', '--review' => $reviewFile, '--review-sha256' => hash_file('sha256', $reviewFile),
             '--review-hash' => CompletionData::hash($review), '--expected-revision' => $review['expected_revision'],
@@ -221,7 +230,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         }
         $this->assertSame($logs, DB::table('user_activity_logs')->count());
         $this->assertSame($sourceBefore, hash_file('sha256', $p[5][0]['path']));
-        $this->assertSame(1, DB::table('student_course_results')->count());
+        $this->assertSame(2, DB::table('student_course_results')->count());
     }
 
     public function test_historical_shared_replacement_approved_ties_keep_source_attempts_and_one_official_result(): void

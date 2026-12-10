@@ -97,6 +97,16 @@ final class SharedMarkAuthorityCompiler
                 }
                 $row['missing_year'] = ['year' => $year, 'expected_enrollment_date' => $student['enrollment_date'],
                     'basis' => 'explicit_user_enrollment_academic_year'];
+                if (isset($decisions['enrollment_anchor_years'][$number])) {
+                    $anchor = $decisions['enrollment_anchor_years'][$number];
+                    $start = is_string($anchor) ? CompletionData::year($anchor) : null;
+                    $studyYear = $source['study_period']['study_year'] ?? null;
+                    if ($start === null || ! is_int($studyYear) || $studyYear < 1
+                        || $year !== ($start + $studyYear - 1).'-'.($start + $studyYear)) {
+                        throw new \InvalidArgumentException('Missing year conflicts with the approved enrollment anchor and ordinal study year.');
+                    }
+                    $row['missing_year']['enrollment_anchor_year'] = $anchor;
+                }
             }
             if (! $student || isset($decisions['held_students'][$number])) {
                 $rows[$key] = $row;

@@ -167,7 +167,14 @@ final class SharedMarkAuthority
             $yearIds = $years[$intent['source_year'] ?? ''] ?? [];
             if ($intent['source_year'] === null && isset($row['missing_year'])) {
                 $year = $row['missing_year'];
-                if (($student['enrollment_date'] ?? null) !== ($year['expected_enrollment_date'] ?? null)) {
+                $anchorMatches = true;
+                if (isset($year['enrollment_anchor_year'])) {
+                    $start = is_string($year['enrollment_anchor_year']) ? CompletionData::year($year['enrollment_anchor_year']) : null;
+                    $studyYear = $intent['study_period']['study_year'] ?? null;
+                    $anchorMatches = $start !== null && is_int($studyYear) && $studyYear >= 1
+                        && $year['year'] === ($start + $studyYear - 1).'-'.($start + $studyYear);
+                }
+                if (! $anchorMatches || ($student['enrollment_date'] ?? null) !== ($year['expected_enrollment_date'] ?? null)) {
                     $intent['blockers'][] = 'approved_enrollment_year_changed';
                 } else {
                     $yearIds = $years[$year['year']] ?? [];

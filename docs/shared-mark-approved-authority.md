@@ -14,7 +14,7 @@ approved authority produces a **new review v3**, never an edited old review.
 | Programme context | Use the student's verified programme/department/college chain. A historical college label in a mark row cannot override it. The canonical recording service must still prove the assigned programme-course relationship or a prior real attempt. |
 | Credits and subjects | Prefer the qualified source plan and its real credit evidence. A historical course absent from that plan may use an unambiguous existing subject/code, actual programme relationship and snapshot credits. Recheck all current course attributes. No curriculum membership, credit budget or course origin is changed here. |
 | All years | Include all explicitly recorded years, including 2025–2026. Preserve ordinal-term parity; never use the advisory curriculum term as proof of the calendar year. |
-| Missing year | Only an explicit per-source-row decision can supply the approved enrollment academic year. Retain the original empty source cell/hash and bind the decision to the exact recorded enrollment date. A changed enrollment blocks the decision. |
+| Missing year | Bind an explicit per-source-row decision to the recorded enrollment date and approved enrollment academic-year anchor. Derive the actual year as anchor + study year − 1: terms 1/2 use the anchor, terms 5/6 use its third year. Preserve the empty original year cell/hash. Never replace an already recorded source year. A changed enrollment or inconsistent derivation blocks the decision. |
 | C++ laboratory labels | Reuse the existing, narrowly evidenced C++ course identities. Do not create laboratory origins or global aliases. |
 | Highest total / ties | Select a whole source row per student/course/calendar year/semester. Among equal totals, the existing passed-before-failed best-attempt convention applies, then source-row order. Retain every valid source attempt and its exact components/status/reference/hash in immutable outcome/work evidence. Do not combine marks from different rows. |
 | Attempt storage | One canonical registration/result per course and actual term. Source rows are independent source attempts, **not invented exam dates or duplicate same-term registrations**. Different actual terms remain different registrations. |
@@ -33,9 +33,15 @@ can therefore keep an offering blocked. Do not weaken that protection.
 Prepare an operator-decision JSON outside Git with contract
 `shared-mark-operator-decisions.v1`, the canonical `bundle_hash`, the two explicit
 booleans `plan_is_authoritative` / `allow_historical_snapshot_hours`, and objects
-`missing_years` (source-row number → approved academic year) and `held_students`
+`missing_years` (source-row number → approved actual academic year),
+`enrollment_anchor_years` (university number → approved enrollment academic year,
+required for the enrollment-derived decisions in this handoff) and `held_students`
 (university number → `proposed_status_code: frozen`, nonempty approved `reason`).
 Do not derive these decisions from names or silently add unresolved mappings.
+The original absolute per-row decision format remains readable; do not edit an
+issued authority/review to add an anchor. Prepare new files and obtain a new live
+review. In the current private handoff, fourteen missing-year rows are first-year
+terms and one is term 5; that last row must use the third year, not the anchor itself.
 
 ```sh
 "$PHP_BIN" -d memory_limit=2048M artisan transcript-replacement:prepare-mark-authority \
@@ -118,12 +124,12 @@ Read it back on retries; never generate a replacement UUID after a lost response
 There is no shared UUID across freeze, reset, import and publication.
 
 ```sh
-"$PHP_BIN" artisan transcript-replacement:import-marks freeze \
+"$PHP_BIN" -d memory_limit=2048M artisan transcript-replacement:import-marks freeze \
   --actor=1 --review="$HOLD_REVIEW" --review-sha256="$HOLD_FILE_SHA" \
   --review-hash="$HOLD_CONTENT_HASH" --expected-revision="$HOLD_REVISION" \
   --operation-id="$HOLD_UUID" --confirm=freeze-reviewed-students-and-hold-import \
   --output="$PRIVATE/freeze-result-new.json"
-"$PHP_BIN" artisan transcript-replacement:import-marks verify-hold \
+"$PHP_BIN" -d memory_limit=2048M artisan transcript-replacement:import-marks verify-hold \
   --actor=1 --operation-id="$HOLD_UUID" --output="$PRIVATE/freeze-verification-new.json"
 ```
 

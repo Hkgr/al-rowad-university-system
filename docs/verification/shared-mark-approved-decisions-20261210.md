@@ -8,10 +8,10 @@ snapshot, schema/permission/dependency/frontend change, merge or deployment.
 
 | Check | Actual evidence |
 | --- | --- |
-| Focused and inherited mark/lifecycle regressions | 139 tests, 2,044 assertions passed on PHP 8.4.14 / PHPUnit 12.5.30; SQLite in memory. Includes real commands with persisted source/authority/preflight/reviews, source ties, missing years, holds, append, exact replay and unchanged artifacts. SQLite is not lock evidence. |
+| Focused and inherited mark/lifecycle regressions | 140 tests, 2,051 assertions passed on PHP 8.4.14 / PHPUnit 12.5.30; SQLite in memory. Includes real commands with persisted source/authority/preflight/reviews, source ties, missing years (including enrollment-anchored term 5), holds, append, exact replay and unchanged artifacts. SQLite is not lock evidence. |
 | Adjacent student-completion/source/catalogue regressions | 61 tests, 320 assertions passed. |
 | Installed-schema MariaDB integration | 27 checks passed on **11.4.9-MariaDB**, PHP 8.4.14. Two independent command connections commit once/replay the same UUID. Actual I/historical packages, unknown-FK protection, metadata locks, NULL component evidence, source pass/fail exceptions, separate approval and PHP/SQL eligibility were exercised. |
-| MariaDB append/concurrency | 14 checks passed: a first partial import, separately reviewed resolution, two independent append connections, one new result, unchanged prior outcome/receipt, latest-chain verification and separate full-roster approval. 50.244 s; PHP peak 35,651,584 bytes. |
+| MariaDB append/concurrency | 16 checks passed: a first partial import, separately reviewed resolution, two independent append connections, one new result, unchanged prior outcome/receipt, latest-chain verification and separate full-roster approval. A real absent-plan subject used verified snapshot credits, including official GPA eligibility. 56.150 s; PHP peak 35,651,584 bytes. |
 | Static contracts | Phase-1 result symbols; manual grade entry/preparation; Exam Affairs academic record; shared transcript export all passed. These are contract checks, not browser acceptance. |
 | Composer | `validate --no-check-publish` and `check-platform-reqs` passed without installing dependencies. |
 | PHP syntax / Bash / diff | Passed for changed files / the read-only launcher / `git diff --check`. |
@@ -39,8 +39,11 @@ until the final metrics are written. No full-size acceptance is claimed here yet
 ## Private source classification, not live write authorization
 
 The immutable workbook/source were reconstructed and the supplied SQL was read
-as text only, not imported into a database. The approved authority reconstructed
-to the same canonical hash after source/canonical-code collision hardening.
+as text only, not imported into a database. A fresh authority/review was prepared
+after correcting the enrollment-derived year of one term-5 observation to the
+third study year. The original source and preliminary private artifacts were
+preserved. Fifteen missing-year decisions are bound to their enrollment anchors
+and immutable source evidence; no recorded source year was overwritten.
 
 | Classification | Observations / contexts |
 | --- | ---: |
