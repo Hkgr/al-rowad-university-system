@@ -89,6 +89,10 @@ if ($mode === 'import-hold-run') {
     require __DIR__.'/shared_marks_maria_hold.php';
     exit;
 }
+if ($mode === 'import-scale-check-cli') {
+    require __DIR__.'/shared_marks_maria_scale_cli.php';
+    exit;
+}
 if ($mode === 'import-scale-recover') {
     require __DIR__.'/shared_marks_maria_scale_recovery.php';
     exit;
