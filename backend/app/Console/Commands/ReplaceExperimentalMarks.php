@@ -12,7 +12,7 @@ final class ReplaceExperimentalMarks extends Command
 {
     protected $signature = 'transcript-replacement:marks {action : reset-preview|reset|status|verify-reset}
         {--actor=} {--bundle-hash=} {--review=} {--review-sha256=} {--review-hash=}
-        {--expected-revision=} {--operation-id=} {--confirm=} {--output=}';
+        {--expected-revision=} {--operation-id=} {--confirm=} {--output=} {--import-preflight=} {--import-preflight-sha256=}';
 
     protected $description = 'Review and explicitly clear experimental marks; preserves registrations, definitions and audit history.';
 
@@ -51,8 +51,17 @@ final class ReplaceExperimentalMarks extends Command
                 if (! is_array($review)) {
                     throw new \InvalidArgumentException('Invalid reset review.');
                 }
+                $preflight = null;
+                if ($this->option('import-preflight') !== null) {
+                    $pf = $this->required('import-preflight');
+                    $pfHash = $this->required('import-preflight-sha256');
+                    if (! is_file($pf) || ! preg_match('/^[a-f0-9]{64}$/D', $pfHash) || ! hash_equals($pfHash, hash_file('sha256', $pf))) {
+                        throw new \InvalidArgumentException('The immutable import preflight is missing or changed.');
+                    }
+                    $preflight = json_decode(file_get_contents($pf), true, flags: JSON_THROW_ON_ERROR);
+                }
                 $result = $service->reset($actor, $review, $this->required('review-hash'), $this->required('expected-revision'),
-                    $this->required('operation-id'), $path, $sha);
+                    $this->required('operation-id'), $path, $sha, $preflight);
             } else {
                 $id = $this->required('operation-id');
                 $result = $action === 'status' ? $service->status($actor, $id) : $service->verify($actor, $id);

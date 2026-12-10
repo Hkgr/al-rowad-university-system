@@ -10,17 +10,21 @@ use App\Models\StudentCourseRegistration;
 use App\Models\User;
 use App\Services\CourseOfferingContextService;
 use App\Services\GradeService;
+use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\HistoricalExams\HistoricalExamWorkService;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Support\HistoricalExamSchema;
 use App\Support\HistoricalOutcomeGuard;
+use App\Support\SharedExaminationOutcome;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -135,6 +139,232 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         [$s, $actor, $bundle, $r, $id, $files] = $p;
 
         return $s->apply($actor, $bundle, $r, CompletionData::hash($r), $r['expected_revision'], $id, $files);
+    }
+
+    private function approvedReview(array $p, array $decisions = []): array
+    {
+        $decisions += ['contract' => SharedMarkAuthorityCompiler::DECISIONS,
+            'bundle_hash' => CompletionData::hash($p[2]), 'plan_is_authoritative' => true,
+            'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []];
+        $state = app(ExamDatabase::class)->read($p[1]);
+        $authority = app(SharedMarkAuthorityCompiler::class)->compile($p[2], $state, $decisions, str_repeat('b', 64));
+        $review = $p[0]->preview($p[1], $p[2], $p[3]['reset_operation_id'], $authority);
+        $path = $this->path('-approved-review.json');
+        CompletionFiles::write($path, $review);
+        $p[3] = $review;
+        $p[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
+
+        return [$p, $authority];
+    }
+
+    public function test_historical_shared_replacement_actual_commands_prepare_preflight_reset_import_and_recover(): void
+    {
+        $p = $this->prepared();
+        $state = app(ExamDatabase::class)->read($p[1]);
+        $state['student_statuses'] = [['student_status_id' => 1, 'status_code' => 'active']];
+        $snapshot = $this->path('-synthetic.sql');
+        $sql = '';
+        foreach ($state as $table => $rows) {
+            if (! is_array($rows) || $rows === [] || ! is_array($rows[0] ?? null)) {
+                continue;
+            }
+            foreach ($rows as $row) {
+                $quote = fn ($v) => $v === null ? 'NULL' : "'".str_replace(['\\', "'"], ['\\\\', "\\'"], (string) $v)."'";
+                $sql .= 'INSERT INTO `'.$table.'` (`'.implode('`,`', array_keys($row)).'`) VALUES ('.implode(',', array_map($quote, array_values($row))).");\n";
+            }
+        }
+        file_put_contents($snapshot, $sql); // Data-only parser fixture; never executed as SQL.
+        $decisions = $this->path('-decisions.json');
+        CompletionFiles::write($decisions, ['contract' => SharedMarkAuthorityCompiler::DECISIONS,
+            'bundle_hash' => CompletionData::hash($p[2]), 'plan_is_authoritative' => true,
+            'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []]);
+        $authority = $this->path('-authority.json');
+        $queries = 0;
+        DB::listen(function () use (&$queries) {
+            $queries++;
+        });
+        $this->assertSame(0, Artisan::call('transcript-replacement:prepare-mark-authority', [
+            '--source' => $p[5][0]['path'], '--source-hash' => $p[5][0]['sha256'], '--snapshot' => $snapshot,
+            '--snapshot-hash' => hash_file('sha256', $snapshot), '--decisions' => $decisions,
+            '--decisions-hash' => hash_file('sha256', $decisions), '--output' => $authority]), Artisan::output());
+        $this->assertSame(0, $queries, 'Local preparation must not connect or issue a database query.');
+        DB::table('student_course_results')->insert(['student_course_registration_id' => 1, 'final_mark' => '40.00', 'result_status_id' => 1]);
+        DB::table('grade_approvals')->update(['approval_status_id' => 1]);
+        $base = ['--actor' => '1', '--source' => $p[5][0]['path'], '--source-hash' => $p[5][0]['sha256'], '--workbook' => $p[6]];
+        $auth = ['--authority' => $authority, '--authority-hash' => hash_file('sha256', $authority)];
+        $preflight = $this->path('-preflight.json');
+        $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', $base + $auth + ['action' => 'preflight', '--output' => $preflight]), Artisan::output());
+        $before = app(ExperimentalMarkReset::class)->preview($p[1], CompletionData::hash($p[2]));
+        $backup = $this->path('-before-reset.json');
+        CompletionFiles::write($backup, $before);
+        $resetId = (string) Str::uuid();
+        $this->assertSame(0, Artisan::call('transcript-replacement:marks', ['action' => 'reset', '--actor' => '1',
+            '--review' => $backup, '--review-sha256' => hash_file('sha256', $backup), '--review-hash' => CompletionData::hash($before),
+            '--expected-revision' => $before['expected_revision'], '--operation-id' => $resetId,
+            '--import-preflight' => $preflight, '--import-preflight-sha256' => hash_file('sha256', $preflight),
+            '--confirm' => 'clear-all-experimental-marks', '--output' => $this->path('-reset-result.json')]), Artisan::output());
+        $reviewFile = $this->path('-live-review.json');
+        $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', $base + $auth + [
+            'action' => 'preview', '--reset-operation-id' => $resetId, '--output' => $reviewFile]), Artisan::output());
+        $review = json_decode(file_get_contents($reviewFile), true, flags: JSON_THROW_ON_ERROR);
+        $operation = (string) Str::uuid();
+        $args = $base + ['action' => 'apply', '--review' => $reviewFile, '--review-sha256' => hash_file('sha256', $reviewFile),
+            '--review-hash' => CompletionData::hash($review), '--expected-revision' => $review['expected_revision'],
+            '--operation-id' => $operation, '--confirm' => 'import-reviewed-results-leave-held-rows'];
+        $sourceBefore = hash_file('sha256', $p[5][0]['path']);
+        $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', $args + ['--output' => $this->path('-result.json')]), Artisan::output());
+        $logs = DB::table('user_activity_logs')->count();
+        $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', $args + ['--output' => $this->path('-replayed-result.json')]), Artisan::output());
+        foreach (['status', 'verify'] as $action) {
+            $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', ['action' => $action, '--actor' => '1',
+                '--operation-id' => $operation, '--output' => $this->path('-'.$action.'.json')]), Artisan::output());
+        }
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame($sourceBefore, hash_file('sha256', $p[5][0]['path']));
+        $this->assertSame(1, DB::table('student_course_results')->count());
+    }
+
+    public function test_historical_shared_replacement_approved_ties_keep_source_attempts_and_one_official_result(): void
+    {
+        $rows = [2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S1', 'K' => '39', 'L' => '31', 'Q' => '31', 'R' => '70', 'S' => 'راسب'],
+            3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S1', 'K' => '34', 'L' => '36', 'Q' => '36', 'R' => '70', 'S' => 'ناجح']];
+        [$p] = $this->approvedReview($this->prepared($rows));
+        $this->assertSame(SharedMarkImport::APPROVED_REVIEW, $p[3]['contract']);
+        $result = $this->applyPrepared($p);
+        $this->assertSame(1, $result['imported_results']);
+        $this->assertSame(1, DB::table('student_course_results')->count());
+        $outcome = json_decode(DB::table(HistoricalExamSchema::OUTCOMES)->value('after_values'), true)['shared_source_outcome'];
+        $this->assertSame(SharedExaminationOutcome::REVIEWED_CONTRACT, $outcome['contract']);
+        $this->assertCount(2, $outcome['source_attempts']);
+        $this->assertSame('passed', $outcome['canonical_outcome']);
+        $this->assertSame(3400, $outcome['coursework_cents']);
+        $this->assertSame(3600, $outcome['examination_cents']);
+        $this->assertSame('VERIFIED', $p[0]->verify($p[1], $p[4])['status']);
+        $this->assertSame($result, $this->applyPrepared($p));
+        $this->assertSame(1, DB::table(HistoricalExamSchema::OUTCOMES)->count());
+        $this->assertSame(0, DB::table('student_grade_components')->whereNotNull('mark')->count());
+        $snapshot = HistoricalOutcomeGuard::snapshot(1);
+        $offering = (array) DB::table('course_offerings')->where('course_offering_id', 1)->first();
+        foreach (['outcome', 'coursework', 'reference', 'duplicate'] as $tamper) {
+            $changed = $outcome;
+            if ($tamper === 'outcome') {
+                $changed['source_attempts'][1]['source_values']['outcome'] = 'ناجح';
+            } elseif ($tamper === 'coursework') {
+                $changed['source_attempts'][1]['coursework_cents'] = 100;
+            } elseif ($tamper === 'reference') {
+                $changed['source_attempts'][1]['source_reference']['workbook_sha256'] = str_repeat('f', 64);
+            } else {
+                $changed['source_attempts'][] = $changed['source_attempts'][0];
+            }
+            $this->assertFalse(SharedExaminationOutcome::valid($changed, $snapshot, $offering), $tamper);
+        }
+    }
+
+    public function test_historical_shared_replacement_student_hold_excludes_marks_without_faking_a_status_change(): void
+    {
+        if (! Schema::hasTable('student_statuses')) {
+            Schema::create('student_statuses', function (Blueprint $t) {
+                $t->integer('student_status_id');
+                $t->string('status_code');
+            });
+        }
+        DB::table('student_statuses')->insert(['student_status_id' => 71, 'status_code' => 'active']);
+        if (! Schema::hasColumn('students', 'student_status_id')) {
+            Schema::table('students', fn (Blueprint $t) => $t->integer('student_status_id')->nullable());
+        }
+        DB::table('students')->where('student_id', 1)->update(['student_status_id' => 71]);
+        $p = $this->prepared([3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
+        [$p] = $this->approvedReview($p, ['held_students' => ['S1' => ['proposed_status_code' => 'frozen', 'reason' => 'Synthetic approved hold']]]);
+        $this->assertSame(1, $p[3]['proposal']['counts']['excluded_student_observations']);
+        $this->assertSame('PENDING_SEPARATE_REVIEW', $p[3]['student_hold_status'][0]['status_action']);
+        $this->assertSame('active', $p[3]['student_hold_status'][0]['current_status_code']);
+        $result = $this->applyPrepared($p);
+        $this->assertSame(1, $result['imported_results']);
+        $this->assertSame(71, DB::table('students')->where('student_id', 1)->value('student_status_id'));
+        $this->assertFalse(DB::table('student_course_results')->where('student_course_registration_id', 1)->exists());
+    }
+
+    public function test_historical_shared_replacement_append_preserves_saved_outcomes_and_never_resets_again(): void
+    {
+        $p = $this->prepared([3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
+        [$p, $authority] = $this->approvedReview($p);
+        $partial = $authority;
+        unset($partial['rows'][3]['course']);
+        $p[3] = $p[0]->preview($p[1], $p[2], $p[3]['reset_operation_id'], $partial);
+        $path = $this->path('-first-partial-review.json');
+        CompletionFiles::write($path, $p[3]);
+        $p[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
+        $first = $this->applyPrepared($p);
+        $this->assertSame(1, $first['imported_results']);
+        $original = DB::table('student_course_results')->where('student_course_registration_id', 1)->first();
+        $review = $p[0]->appendPreview($p[1], $p[2], $p[4], $authority);
+        $this->assertSame(SharedMarkImport::APPEND_REVIEW, $review['contract']);
+        $this->assertSame(1, $review['proposal']['counts']['already_imported']);
+        $this->assertSame(1, $review['proposal']['counts']['selected_contexts']);
+        $path = $this->path('-append-review.json');
+        CompletionFiles::write($path, $review);
+        $append = $p;
+        $append[3] = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+        $append[4] = (string) Str::uuid();
+        $append[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
+        $result = $this->applyPrepared($append);
+        $this->assertSame(2, $result['imported_results']);
+        $this->assertSame(1, $result['newly_imported_results']);
+        $this->assertSame(1, $result['inherited_imported_results']);
+        $this->assertEquals($original, DB::table('student_course_results')->where('student_course_registration_id', 1)->first());
+        $this->assertSame('VERIFIED', $p[0]->verify($p[1], $append[4])['status']);
+        $this->assertSame($result, $this->applyPrepared($append));
+        $this->assertSame(2, DB::table(HistoricalExamSchema::OUTCOMES)->count());
+        $this->assertSame(2, DB::table('student_course_results')->count());
+        $publisher = app(SharedMarkPublication::class);
+        $approval = $publisher->preview($p[1], $append[4]);
+        $this->assertSame('REVIEW_REQUIRED', $approval['status']);
+        $publisher->approve($p[1], $approval, CompletionData::hash($approval), $approval['expected_revision'], (string) Str::uuid());
+        $this->assertTrue(app(GradeService::class)->isOfficiallyVisibleAttempt(StudentCourseRegistration::with('studentCourseResult', 'courseOffering')->findOrFail(1)));
+        $this->assertTrue(app(GradeService::class)->isOfficiallyVisibleAttempt(StudentCourseRegistration::with('studentCourseResult', 'courseOffering')->findOrFail(2)));
+    }
+
+    public function test_historical_shared_replacement_preflight_is_read_only_before_clearing_and_cannot_authorize_import(): void
+    {
+        $p = $this->prepared();
+        [$unused, $authority] = $this->approvedReview($p);
+        DB::table('student_course_results')->insert(['student_course_registration_id' => 1, 'final_mark' => '40.00', 'result_status_id' => 1]);
+        DB::table('grade_approvals')->update(['approval_status_id' => 1]);
+        $before = DB::table('student_course_results')->get()->toJson();
+        $logs = DB::table('user_activity_logs')->count();
+        $preflight = $p[0]->preflight($p[1], $p[2], $authority);
+        $this->assertSame(SharedMarkImport::PREFLIGHT, $preflight['contract']);
+        $this->assertSame(1, $preflight['reset_counts']['results']);
+        $this->assertSame(1, $preflight['proposal']['counts']['selected_contexts']);
+        $this->assertSame($before, DB::table('student_course_results')->get()->toJson());
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->expectException(AcademicCatalogException::class);
+        $p[0]->apply($p[1], $p[2], $preflight, CompletionData::hash($preflight), $preflight['expected_revision'], $p[4], $p[5]);
+    }
+
+    public function test_historical_shared_replacement_historical_credit_basis_and_changed_authority_are_guarded(): void
+    {
+        $p = $this->prepared();
+        [$p, $authority] = $this->approvedReview($p);
+        $row = array_key_first($authority['rows']);
+        $authority['rows'][$row]['course']['credit_basis'] = 'historical_snapshot';
+        $authority['rows'][$row]['course']['plan_references'] = [];
+        $review = $p[0]->preview($p[1], $p[2], $p[3]['reset_operation_id'], $authority);
+        $path = $this->path('-historical-credit-review.json');
+        CompletionFiles::write($path, $review);
+        $p[3] = $review;
+        $p[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
+        $result = $this->applyPrepared($p);
+        $this->assertSame(1, $result['imported_results']);
+        $this->assertSame('reviewed_shared_historical_snapshot', DB::table(HistoricalExamSchema::CREDITS)->value('basis'));
+        $this->assertSame('VERIFIED', $p[0]->verify($p[1], $p[4])['status']);
+        $p[3]['approved_authority']['rows'][$row]['course']['credit_hours'] = 9;
+        $this->expectException(AcademicCatalogException::class);
+        $this->applyPrepared($p);
     }
 
     public function test_historical_shared_replacement_import_is_separate_pending_approval_keeps_definitions_and_does_not_invent_activities(): void
