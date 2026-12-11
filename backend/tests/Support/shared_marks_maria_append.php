@@ -9,7 +9,9 @@ use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthority;
 use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
+use App\Services\TranscriptReplacement\SharedMarkCourseBindings;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Support\HistoricalExamSchema;
@@ -40,6 +42,9 @@ foreach ([2 => ['SYNTHETIC', '50', '80'], 3 => ['SYN-SECOND', '45', '75']] as $r
         'I' => $number, 'K' => '30', 'L' => $exam, 'Q' => $exam, 'R' => $total, 'S' => 'ناجح'];
 }
 $rows[3]['F'] = 'HIST414';
+if ($mode === 'import-bindings-run') {
+    $rows[3]['F'] = 'EXPLICIT-LEGACY414';
+}
 $rows[3]['H'] = 'Synthetic historical subject';
 $sha = TranscriptReplacementFixture::writeShared($workbook, $rows, false,
     [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
@@ -48,9 +53,23 @@ CompletionFiles::write($output.'/source.json', $source);
 $source = json_decode(file_get_contents($output.'/source.json'), true, flags: JSON_THROW_ON_ERROR);
 $sourceSha = hash_file('sha256', $output.'/source.json');
 $actor = User::findOrFail(1);
-$authority = app(SharedMarkAuthorityCompiler::class)->compile($source, app(ExamDatabase::class)->read($actor),
-    ['contract' => SharedMarkAuthorityCompiler::DECISIONS, 'bundle_hash' => CompletionData::hash($source),
-        'plan_is_authoritative' => true, 'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []], str_repeat('b', 64));
+$state = app(ExamDatabase::class)->read($actor);
+$decisions = ['contract' => SharedMarkAuthorityCompiler::DECISIONS, 'bundle_hash' => CompletionData::hash($source),
+    'plan_is_authoritative' => true, 'allow_historical_snapshot_hours' => true, 'held_students' => [], 'missing_years' => []];
+if ($mode === 'import-bindings-run') {
+    $decisions['contract'] = SharedMarkAuthorityCompiler::BINDING_DECISIONS;
+    $decisions['source_holds'] = [];
+    $course = (array) DB::table('courses')->where('course_id', 414)->first();
+    $program = (array) DB::table('academic_programs')->where('academic_program_id', 1)->first();
+    $department = (array) DB::table('departments')->where('department_id', $program['department_id'])->first();
+    $sourceRow = $source['marks'][1];
+    $decisions['course_bindings'] = [3 => ['action' => 'REUSE_ORIGIN', 'source_reference' => $sourceRow['reference'],
+        'source_row_hash' => $sourceRow['row_hash'], 'student_id' => 2, 'academic_program_id' => 1,
+        'program_context' => ['academic_program_id' => 1, 'department_id' => (int) $department['department_id'], 'college_id' => (int) $department['college_id']],
+        'target' => SharedMarkAuthority::course($course),
+        'target_contexts' => SharedMarkCourseBindings::contexts($state, 414)]];
+}
+$authority = app(SharedMarkAuthorityCompiler::class)->compile($source, $state, $decisions, str_repeat('b', 64));
 $check($authority['rows'][3]['course']['credit_basis'] === 'historical_snapshot'
     && $authority['rows'][3]['course']['credit_hours'] === 2, 'absent_plan_subject_uses_proven_snapshot_hours_without_adding_plan_rows');
 $partial = $authority;
