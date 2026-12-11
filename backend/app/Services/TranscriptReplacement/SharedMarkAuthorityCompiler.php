@@ -9,17 +9,39 @@ final class SharedMarkAuthorityCompiler
 {
     public const DECISIONS = 'shared-mark-operator-decisions.v1';
 
+    public const BINDING_DECISIONS = 'shared-mark-operator-decisions.v2';
+
     public function __construct(private SharedCatalogueProjection $catalogue, private SharedExamIdentityDecisions $identities) {}
 
     public function compile(array $bundle, array $state, array $decisions, string $snapshotHash): array
     {
-        if (($decisions['contract'] ?? null) !== self::DECISIONS
+        if (! in_array($decisions['contract'] ?? null, [self::DECISIONS, self::BINDING_DECISIONS], true)
             || ($decisions['bundle_hash'] ?? null) !== CompletionData::hash($bundle)
             || ! preg_match('/^[a-f0-9]{64}$/D', $snapshotHash)
             || ($decisions['plan_is_authoritative'] ?? null) !== true
             || ($decisions['allow_historical_snapshot_hours'] ?? null) !== true
             || ! is_array($decisions['held_students'] ?? null) || ! is_array($decisions['missing_years'] ?? null)) {
             throw new \InvalidArgumentException('Explicit source-bound operator decisions are required.');
+        }
+        $bindingMode = $decisions['contract'] === self::BINDING_DECISIONS;
+        if ($bindingMode && (! is_array($decisions['course_bindings'] ?? null) || ! is_array($decisions['source_holds'] ?? null))) {
+            throw new \InvalidArgumentException('The new decision revision requires explicit course bindings and source holds.');
+        }
+        if (! $bindingMode && (isset($decisions['course_bindings']) || isset($decisions['source_holds']))) {
+            throw new \InvalidArgumentException('New decisions require their explicit v2 contract; issued v1 artifacts are unchanged.');
+        }
+        $bindingStates = $bindingMode ? (new SharedMarkCourseBindings($this->catalogue))->review($bundle, $state, $decisions['course_bindings']) : [];
+        if ($bindingMode) {
+            $sourceRows = [];
+            foreach ([...$bundle['marks'], ...$bundle['held_marks']] as $source) {
+                $sourceRows[(string) $source['reference']['row']] = $source;
+            }
+            foreach ($decisions['source_holds'] as $key => $hold) {
+                if (! is_array($hold) || ! isset($sourceRows[$key]) || isset($decisions['course_bindings'][$key])
+                    || ($hold['source_row_hash'] ?? null) !== $sourceRows[$key]['row_hash'] || trim($hold['reason'] ?? '') === '') {
+                    throw new \InvalidArgumentException('Malformed, overlapping or changed source hold.');
+                }
+            }
         }
         $catalogue = $this->catalogue->build($bundle, $state);
         $courses = array_column($state['courses'], null, 'course_id');
@@ -113,6 +135,30 @@ final class SharedMarkAuthorityCompiler
 
                 continue;
             }
+            if ($bindingMode && isset($decisions['source_holds'][$key])) {
+                $hold = $decisions['source_holds'][$key];
+                if (($hold['source_row_hash'] ?? null) !== $source['row_hash'] || trim($hold['reason'] ?? '') === '') {
+                    throw new \InvalidArgumentException('Explicit source hold changed.');
+                }
+                $row['source_hold'] = $hold;
+                $rows[$key] = $row;
+
+                continue;
+            }
+            if ($bindingMode && isset($decisions['course_bindings'][$key])) {
+                $binding = $decisions['course_bindings'][$key];
+                $row['approved_binding'] = $binding;
+                if ($bindingStates[$key] === 'ready') {
+                    $target = $binding['target'];
+                    $row['course'] = ['course_id' => $target['course_id'], 'credit_hours' => $target['credit_hours'],
+                        'credit_basis' => 'historical_snapshot', 'plan_references' => [], 'expected' => $target];
+                } else {
+                    $unresolved[] = (int) $key;
+                }
+                $rows[$key] = $row;
+
+                continue;
+            }
             $pid = (int) $student['academic_program_id'];
             $programme = $programmes[$pid] ?? null;
             $department = $departments[$programme['department_id'] ?? ''] ?? null;
@@ -186,7 +232,9 @@ final class SharedMarkAuthorityCompiler
             }
         }
 
-        return CompletionData::canonical(['contract' => SharedMarkAuthority::CONTRACT, 'bundle_hash' => CompletionData::hash($bundle),
+        $extra = $bindingMode ? ['binding_profile' => SharedMarkCourseBindings::PROFILE] : [];
+
+        return CompletionData::canonical($extra + ['contract' => $bindingMode ? SharedMarkAuthority::BINDING_CONTRACT : SharedMarkAuthority::CONTRACT, 'bundle_hash' => CompletionData::hash($bundle),
             'snapshot_hash' => $snapshotHash, 'operator_decisions_hash' => CompletionData::hash($decisions),
             'students' => $bindings, 'held_students' => $decisions['held_students'], 'rows' => $rows,
             'unresolved_course_source_rows' => $unresolved, 'database_writes' => false, 'status' => 'LIVE_REVIEW_REQUIRED']);

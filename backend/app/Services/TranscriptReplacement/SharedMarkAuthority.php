@@ -9,6 +9,8 @@ final class SharedMarkAuthority
 {
     public const CONTRACT = 'shared-mark-approved-authority.v1';
 
+    public const BINDING_CONTRACT = 'shared-mark-approved-authority.v2';
+
     public const PROFILE = 'shared-mark-approved-projection.2026-12-05.v1';
 
     public static function course(array $course): array
@@ -29,11 +31,14 @@ final class SharedMarkAuthority
 
     public function validate(array $bundle, array $authority): void
     {
-        if (($authority['contract'] ?? null) !== self::CONTRACT
+        if (! in_array($authority['contract'] ?? null, [self::CONTRACT, self::BINDING_CONTRACT], true)
             || ($authority['bundle_hash'] ?? null) !== CompletionData::hash($bundle)
             || ! is_array($authority['students'] ?? null) || ! is_array($authority['rows'] ?? null)
             || ! is_array($authority['held_students'] ?? null)) {
             throw new \InvalidArgumentException('Approved mark authority does not match the immutable source.');
+        }
+        if (($authority['contract'] === self::BINDING_CONTRACT) !== isset($authority['binding_profile'])) {
+            throw new \InvalidArgumentException('Source binding semantics require their explicit v2 authority contract.');
         }
         $source = [];
         foreach ([...$bundle['marks'], ...$bundle['held_marks']] as $row) {
@@ -43,6 +48,25 @@ final class SharedMarkAuthority
             if (! isset($source[$key]) || ($decision['source_row_hash'] ?? null) !== $source[$key]['row_hash']) {
                 throw new \InvalidArgumentException('Approved source row changed.');
             }
+            if (isset($decision['approved_binding']) || isset($decision['source_hold'])) {
+                if (($authority['binding_profile'] ?? null) !== SharedMarkCourseBindings::PROFILE) {
+                    throw new \InvalidArgumentException('New row approvals require their explicit binding profile.');
+                }
+            }
+            if (isset($decision['source_hold']) && (($decision['source_hold']['source_row_hash'] ?? null) !== $source[$key]['row_hash']
+                || trim($decision['source_hold']['reason'] ?? '') === '')) {
+                throw new \InvalidArgumentException('Explicit source hold changed.');
+            }
+            if (isset($decision['approved_binding'], $decision['course'])
+                && (($decision['approved_binding']['action'] ?? null) !== 'REUSE_ORIGIN'
+                    || CompletionData::hash($decision['course']['expected']) !== CompletionData::hash($decision['approved_binding']['target'])
+                    || $decision['course']['course_id'] !== $decision['approved_binding']['target']['course_id']
+                    || $decision['course']['credit_hours'] !== $decision['approved_binding']['target']['credit_hours'])) {
+                throw new \InvalidArgumentException('Compiled course does not match the reviewed binding.');
+            }
+        }
+        if (isset($authority['binding_profile']) && $authority['binding_profile'] !== SharedMarkCourseBindings::PROFILE) {
+            throw new \InvalidArgumentException('Unknown course binding profile.');
         }
     }
 
@@ -50,6 +74,13 @@ final class SharedMarkAuthority
     {
         $this->validate($bundle, $authority);
         $authorityHash = CompletionData::hash($authority);
+        $bindings = [];
+        foreach ($authority['rows'] as $key => $row) {
+            if (isset($row['approved_binding'])) {
+                $bindings[$key] = $row['approved_binding'];
+            }
+        }
+        $bindingStates = $bindings === [] ? [] : (new SharedMarkCourseBindings(new SharedCatalogueProjection))->review($bundle, $state, $bindings);
         $students = [];
         foreach ($state['students'] as $student) {
             $students[self::number($student['student_number'])][] = $student;
@@ -107,6 +138,18 @@ final class SharedMarkAuthority
                 $intent['source_diagnostics'] = $intent['blockers'];
                 $intent['blockers'] = [];
                 $intent['context'] = null;
+
+                continue;
+            }
+            $row = $authority['rows'][(string) $intent['source_reference']['row']] ?? [];
+            if (isset($row['source_hold'])) {
+                $intent['blockers'][] = 'explicit_approved_source_hold';
+
+                continue;
+            }
+            $bindingState = $bindingStates[(string) $intent['source_reference']['row']] ?? null;
+            if ($bindingState !== null && $bindingState !== 'ready') {
+                $intent['blockers'][] = 'approved_course_binding_'.$bindingState;
 
                 continue;
             }

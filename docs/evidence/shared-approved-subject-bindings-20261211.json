@@ -1,0 +1,88 @@
+{
+  "base": "b7e9882cb23db5a003013b96268cebebae566ec2",
+  "production_connections": 0,
+  "production_applications": 0,
+  "private_data_committed": false,
+  "phpunit_affected": {
+    "tests": 134,
+    "assertions": 1977,
+    "seconds": 50.478,
+    "passed": true
+  },
+  "phpunit_final_bindings": {
+    "tests": 11,
+    "assertions": 24,
+    "seconds": 1.819,
+    "passed": true,
+    "overlapping_affected_tests": 10
+  },
+  "isolated_mariadb": {
+    "check_count": 16,
+    "checks": [
+      "absent_plan_subject_uses_proven_snapshot_hours_without_adding_plan_rows",
+      "first_partial_import_preserves_unresolved_source_rows",
+      "append_revalidates_parent_and_selects_only_newly_resolved_context",
+      "two_independent_append_connections_commit_once_and_replay",
+      "same_uuid_returns_identical_full_chain_without_duplicate_actions",
+      "first_canonical_result_values_are_unchanged",
+      "first_outcome_receipt_is_unchanged",
+      "exactly_two_student_course_results",
+      "exactly_two_historical_exam_work_items",
+      "exactly_two_historical_exam_outcomes",
+      "exactly_two_registration_credit_evidence",
+      "append_status_verifies_full_inherited_and_new_chain",
+      "full_roster_approval_sees_inherited_import_results",
+      "separate_approval_after_append_verifies",
+      "official_historical_snapshot_credit_basis_contributes_verified_gpa_hours",
+      "immutable_source_artifacts_unchanged"
+    ],
+    "elapsed_seconds": 43.507,
+    "php_peak_bytes": 35651584,
+    "php_version": "8.4.14",
+    "server_version": "11.4.9-MariaDB",
+    "synthetic_only": true
+  },
+  "offline_preparation": {
+    "basis": "OFFLINE_PREPARATION_NOT_LIVE_REVIEW_OR_WRITE_AUTHORIZATION",
+    "approved_bindings": 204,
+    "existing_origins": 199,
+    "pending_origin_rows": 5,
+    "projection_counts": {
+      "administrative_number_pending": 10,
+      "excluded_student_observations": 16,
+      "held_observations": 126,
+      "new_historical_registrations_selected": 197,
+      "observations": 14189,
+      "retained_source_attempts": 271,
+      "selected_contexts": 12897,
+      "source_without_numeric_mark": 869
+    },
+    "append_analysis": {
+      "already_imported": 12700,
+      "candidate_after_offline_relationship_check": 180,
+      "identity_selected_new": 197,
+      "no_recording_relationship": 17,
+      "source_outcome_requires_correction_review": 0
+    }
+  },
+  "private_package": {
+    "filename": "alrowad-approved-subject-append-preview-20261211-r2.zip",
+    "sha256": "dcc06a8b39f110296b15ca72df6c4969a99349d972001ce67f189c774adc0321",
+    "read_only": true
+  },
+  "checks": {
+    "php_syntax_files": 7,
+    "pint": true,
+    "composer_validate": true,
+    "composer_installed_non_dev_platform": true,
+    "static_contracts": 4,
+    "bash_syntax": true,
+    "diff_whitespace": true
+  },
+  "limitations": [
+    "Full-suite discovery blocked by unchanged AcademicCalendarPhase5OccurrenceResponseTest::result() overriding PHPUnit final method; no clean-base full-suite rerun.",
+    "No live authorized preview or real append/origin/relationship/publication was executed.",
+    "No MariaDB 10.11.18 or 10.11.19 execution; isolated runtime was 11.4.9.",
+    "Seventeen candidate contexts lack canonical recording relationships; five public-relations observations await a separately reviewed real origin and relationship."
+  ]
+}

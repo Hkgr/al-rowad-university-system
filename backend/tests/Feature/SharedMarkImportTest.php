@@ -16,7 +16,9 @@ use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthority;
 use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
+use App\Services\TranscriptReplacement\SharedMarkCourseBindings;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Support\HistoricalExamSchema;
@@ -155,6 +157,31 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         $p[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
 
         return [$p, $authority];
+    }
+
+    public function test_historical_shared_replacement_approved_binding_cannot_replace_the_canonical_student_relationship(): void
+    {
+        DB::table('courses')->insert(['course_id' => 10, 'course_code' => 'EXPLICIT-HIST10', 'course_name' => 'برمجة (1) C++',
+            'credit_hours' => 3, 'is_active' => 1]);
+        DB::table('course_departments')->insert(['course_id' => 10, 'department_id' => 1]);
+        $p = $this->prepared();
+        $state = app(ExamDatabase::class)->read($p[1]);
+        $source = $p[2]['marks'][0];
+        $program = (array) DB::table('academic_programs')->where('academic_program_id', 1)->first();
+        $dept = (array) DB::table('departments')->where('department_id', $program['department_id'])->first();
+        $target = SharedMarkAuthority::course((array) DB::table('courses')->where('course_id', 10)->first());
+        $decision = ['contract' => SharedMarkAuthorityCompiler::BINDING_DECISIONS, 'source_holds' => [],
+            'course_bindings' => [$source['reference']['row'] => ['action' => 'REUSE_ORIGIN', 'source_reference' => $source['reference'],
+                'source_row_hash' => $source['row_hash'], 'student_id' => 1, 'academic_program_id' => 1,
+                'program_context' => ['academic_program_id' => 1, 'department_id' => (int) $dept['department_id'], 'college_id' => (int) $dept['college_id']],
+                'target' => $target, 'target_contexts' => SharedMarkCourseBindings::contexts($state, 10)]]];
+        $before = [DB::table('program_courses')->get()->toJson(), DB::table('student_course_results')->get()->toJson(), DB::table('user_activity_logs')->count()];
+        [$prepared] = $this->approvedReview($p, $decision);
+        $this->assertSame(10, $prepared[3]['proposal']['intents'][0]['target']['course_id']);
+        $this->assertSame('HELD', $prepared[3]['proposal']['intents'][0]['selection']);
+        $this->assertSame(1, $prepared[3]['proposal']['counts']['selected_contexts']); // Independent source remains available.
+        $this->assertContains('manual_recording_relationship_missing', $prepared[3]['proposal']['intents'][0]['blockers']);
+        $this->assertSame($before, [DB::table('program_courses')->get()->toJson(), DB::table('student_course_results')->get()->toJson(), DB::table('user_activity_logs')->count()]);
     }
 
     public function test_historical_shared_replacement_actual_commands_prepare_preflight_reset_import_and_recover(): void

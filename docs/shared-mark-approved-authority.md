@@ -30,6 +30,11 @@ can therefore keep an offering blocked. Do not weaken that protection.
 
 ## Private preparation
 
+For the separately approved 11 December source-row mappings, use the opt-in v2
+decision format and [source-qualified binding guide](shared-approved-subject-bindings.md).
+It preserves this v1 contract and all previously issued artifacts. After an
+existing import, use append-preview, not another reset or initial import.
+
 Prepare an operator-decision JSON outside Git with contract
 `shared-mark-operator-decisions.v1`, the canonical `bundle_hash`, the two explicit
 booleans `plan_is_authoritative` / `allow_historical_snapshot_hours`, and objects
