@@ -16,17 +16,22 @@ use Tests\Support\SharedMarkMariaFixture;
 $database = getenv('MARK_RESET_TEST_DATABASE') ?: '';
 $output = getenv('MARK_RESET_TEST_OUTPUT') ?: '';
 $mode = $argv[1] ?? '';
+$testPort = getenv('MARK_RESET_TEST_PORT') ?: '33097';
+$testPassword = getenv('MARK_RESET_TEST_PASSWORD') ?: '';
+if (! ctype_digit($testPort) || (int) $testPort < 20000 || (int) $testPort > 60000) {
+    throw new RuntimeException('An isolated high MariaDB port is required.');
+}
 if (! preg_match('/^codex_shared_catalogue_marks_[a-z0-9_]+$/D', $database) || ! is_dir($output)) {
     throw new RuntimeException('An explicit fresh synthetic test database and output directory are required.');
 }
 foreach (['APP_ENV' => 'testing', 'APP_CONFIG_CACHE' => $output.'/absent-config.php', 'DB_CONNECTION' => 'mysql',
-    'DB_HOST' => '127.0.0.1', 'DB_PORT' => '33097', 'DB_DATABASE' => $database, 'DB_USERNAME' => 'root', 'DB_PASSWORD' => '', 'DB_URL' => '',
+    'DB_HOST' => '127.0.0.1', 'DB_PORT' => $testPort, 'DB_DATABASE' => $database, 'DB_USERNAME' => 'root', 'DB_PASSWORD' => $testPassword, 'DB_URL' => '',
     'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync'] as $name => $value) {
     putenv($name.'='.$value);
     $_ENV[$name] = $_SERVER[$name] = $value;
 }
-if (in_array($mode, ['run', 'import-run', 'import-scale', 'import-append-run', 'import-bindings-run', 'import-hold-run'], true)) {
-    $pdo = new PDO('mysql:host=127.0.0.1;port=33097;charset=utf8mb4', 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+if (in_array($mode, ['run', 'import-run', 'import-scale', 'import-append-run', 'import-bindings-run', 'import-hold-run', 'import-registration-correction-run'], true)) {
+    $pdo = new PDO('mysql:host=127.0.0.1;port='.$testPort.';charset=utf8mb4', 'root', $testPassword, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $query = $pdo->prepare('SELECT schema_name FROM information_schema.schemata WHERE schema_name=?');
     $query->execute([$database]);
     if ($query->fetch()) {
@@ -43,7 +48,7 @@ set_exception_handler(function (Throwable $e) {
 if (DB::getDatabaseName() !== $database || DB::getDriverName() !== 'mysql' || ! app()->environment('testing')) {
     throw new RuntimeException('Isolation failure.');
 }
-if (in_array($mode, ['worker', 'worker-import'], true)) {
+if (in_array($mode, ['worker', 'worker-import', 'worker-registration-correction'], true)) {
     $arguments = json_decode(file_get_contents($output.'/'.$argv[2]), true, flags: JSON_THROW_ON_ERROR);
     $arguments['--output'] = $output.'/'.$argv[3];
     $workerStart = microtime(true);
@@ -68,7 +73,12 @@ if (in_array($mode, ['worker', 'worker-import'], true)) {
             'uncommitted_action_count_observed' => $workerRows, 'elapsed_seconds' => round(microtime(true) - $workerStart, 3),
             'php_peak_bytes' => memory_get_peak_usage(true), 'memory_limit' => ini_get('memory_limit')]);
     });
-    $code = Artisan::call($mode === 'worker' ? 'transcript-replacement:marks' : 'transcript-replacement:import-marks', $arguments);
+    $command = match ($mode) {
+        'worker' => 'transcript-replacement:marks',
+        'worker-registration-correction' => 'transcript-replacement:experimental-registrations',
+        default => 'transcript-replacement:import-marks',
+    };
+    $code = Artisan::call($command, $arguments);
     $workerCompleted = true;
     echo Artisan::output();
     exit($code);
@@ -87,6 +97,10 @@ if (in_array($mode, ['import-append-run', 'import-bindings-run'], true)) {
 }
 if ($mode === 'import-hold-run') {
     require __DIR__.'/shared_marks_maria_hold.php';
+    exit;
+}
+if ($mode === 'import-registration-correction-run') {
+    require __DIR__.'/shared_registration_correction_maria.php';
     exit;
 }
 if ($mode === 'import-scale-check-cli') {

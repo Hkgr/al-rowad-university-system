@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Exceptions\AcademicCatalogException;
 use App\Exceptions\GradeException;
+use App\Exceptions\RegistrationException;
 use App\Models\Course;
 use App\Models\Student;
 use App\Models\StudentCourseRegistration;
@@ -12,12 +13,16 @@ use App\Services\CourseOfferingContextService;
 use App\Services\GradeService;
 use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\HistoricalExams\HistoricalExamWorkService;
+use App\Services\RegistrationService;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
+use App\Services\TranscriptReplacement\ExperimentalRegistrationCorrection;
+use App\Services\TranscriptReplacement\ExperimentalRegistrationReview;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\SharedMarkAuthority;
 use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
+use App\Services\TranscriptReplacement\SharedMarkContinuationPublication;
 use App\Services\TranscriptReplacement\SharedMarkCourseBindings;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
@@ -30,6 +35,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\SyntheticApprovedExamSources;
 use Tests\Support\TranscriptReplacementFixture;
@@ -100,7 +106,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         return $path;
     }
 
-    private function prepared(array $replace = []): array
+    private function prepared(array $replace = [], ?array $currentRows = null): array
     {
         $workbook = $this->path('.xlsm');
         $rows = $replace + [
@@ -113,7 +119,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
             }
         }
         unset($row);
-        $hash = TranscriptReplacementFixture::writeShared($workbook, $rows, false, [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']]);
+        $hash = TranscriptReplacementFixture::writeShared($workbook, $rows, false, [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']], $currentRows);
         $bundle = app(SharedExamWorkbookSource::class)->prepare($workbook, $hash);
         $source = $this->path('-source.json');
         CompletionFiles::write($source, $bundle);
@@ -157,6 +163,261 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         $p[5][1] = ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)];
 
         return [$p, $authority];
+    }
+
+    private function registrationCorrectionFixture(string $status = 'registered', array $sourceOverrides = []): array
+    {
+        if (! Schema::hasTable('student_statuses')) {
+            Schema::create('student_statuses', function (Blueprint $t) {
+                $t->increments('student_status_id');
+                $t->string('status_code');
+            });
+        }
+        DB::table('student_statuses')->updateOrInsert(['student_status_id' => 1], ['status_code' => 'active']);
+        if (! Schema::hasColumn('students', 'student_status_id')) {
+            Schema::table('students', fn (Blueprint $t) => $t->integer('student_status_id')->default(1));
+        }
+        if (! Schema::hasColumn('registration_statuses', 'is_active')) {
+            Schema::table('registration_statuses', fn (Blueprint $t) => $t->boolean('is_active')->default(true));
+        }
+        if (! DB::table('registration_statuses')->where('status_code', 'dropped')->exists()) {
+            DB::table('registration_statuses')->insert(['status_code' => 'dropped', 'is_active' => 1]);
+        }
+        if (! Schema::hasColumn('student_course_registrations', 'created_at')) {
+            Schema::table('student_course_registrations', fn (Blueprint $t) => $t->timestamps());
+        }
+        DB::table('student_course_registrations')->where('student_course_registration_id', 2)->update(['created_at' => '2025-01-01 00:00:00', 'updated_at' => '2025-01-01 00:00:00', 'registration_status_id' => $status === 'completed' ? 4 : 1]);
+        DB::table('courses')->insert(['course_id' => 2, 'course_code' => 'BR112', 'course_name' => 'برمجة (2) C++', 'credit_hours' => 3, 'is_active' => 1]);
+        DB::table('course_departments')->insert(['course_id' => 2, 'department_id' => 1]);
+        DB::table('program_courses')->insert(['program_course_id' => 2, 'academic_program_id' => 1, 'course_id' => 2, 'is_active' => 1]);
+        DB::table('program_course_requirement_groups')->insert(['program_course_id' => 2, 'requirement_group_id' => 1]);
+        DB::table('course_offerings')->insert(['course_offering_id' => 2, 'course_id' => 2, 'academic_program_id' => 1, 'department_id' => 1, 'academic_year_id' => 1, 'semester_id' => 1, 'status' => 'closed']);
+        DB::table('student_course_registrations')->insert(['student_course_registration_id' => 3, 'student_id' => 1, 'course_offering_id' => 2, 'registration_status_id' => 4]);
+        DB::table('student_grade_components')->insert(['student_course_registration_id' => 2, 'grade_component_id' => 1, 'mark' => null, 'grade_status' => 'approved']);
+        $p = $this->prepared($sourceOverrides + [3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR112', 'H' => 'برمجة (2) C++', 'I' => 'S1', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']], []);
+        [$p, $authority] = $this->approvedReview($p);
+        $this->applyPrepared($p);
+        $publisher = app(SharedMarkPublication::class);
+        $review = $publisher->preview($p[1], $p[4]);
+        $publication = (string) Str::uuid();
+        $publisher->approve($p[1], $review, CompletionData::hash($review), $review['expected_revision'], $publication);
+        $r = (array) DB::table('student_course_registrations')->where('student_course_registration_id', 2)->first();
+        $s = (array) DB::table('students')->where('student_id', 2)->first();
+        $o = (array) DB::table('course_offerings')->where('course_offering_id', 1)->first();
+        $c = (array) DB::table('courses')->where('course_id', 1)->first();
+        $subset = fn ($row, $keys) => array_intersect_key($row, array_flip($keys));
+        $manifest = ['contract' => ExperimentalRegistrationReview::MANIFEST, 'source_hash' => CompletionData::hash($p[2]),
+            'authority_hash' => CompletionData::hash($authority), 'current_enrollment_hash' => CompletionData::hash([]), 'previous_approval_operation_id' => $publication,
+            'reason' => 'Synthetic approved experimental registration repair', 'registrations' => [['registration_id' => 2, 'classification' => 'STUDENT_ABSENT_FROM_SOURCE',
+                'expected_registration' => $r, 'expected_student' => $subset($s, ['student_id', 'student_number', 'academic_program_id', 'student_status_id', 'deleted_at']),
+                'expected_offering' => $subset($o, ['course_offering_id', 'course_id', 'department_id', 'academic_program_id', 'academic_year_id', 'semester_id']),
+                'expected_course' => $subset($c, ['course_id', 'course_code', 'course_name', 'credit_hours', 'is_active'])]]];
+
+        return [$p, $authority, $publication, $manifest];
+    }
+
+    public static function correctionStatuses(): array
+    {
+        return [['registered'], ['completed']];
+    }
+
+    #[DataProvider('correctionStatuses')]
+    public function test_historical_shared_replacement_registration_correction_preserves_history_and_unlocks_separate_continuation(string $status): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture($status);
+        $service = app(ExperimentalRegistrationCorrection::class);
+        $before = [DB::table('student_course_results')->get()->toJson(), DB::table('student_grade_components')->get()->toJson(), DB::table('students')->get()->toJson(), DB::table('grade_approvals')->get()->toJson()];
+        $logs = DB::table('user_activity_logs')->count();
+        $review = $service->preview($p[1], $manifest, $p[2], $authority, []);
+        $this->assertSame('REVIEW_REQUIRED', $review['status']);
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $id = (string) Str::uuid();
+        $saved = $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+        $this->assertSame(1, $saved['voided_registrations']);
+        $this->assertSame($before, [DB::table('student_course_results')->get()->toJson(), DB::table('student_grade_components')->get()->toJson(), DB::table('students')->get()->toJson(), DB::table('grade_approvals')->get()->toJson()]);
+        $this->assertSame('VERIFIED', $service->verify($p[1], $id)['status']);
+        $this->assertSame('VERIFIED', app(SharedMarkPublication::class)->verify($p[1], $publication)['status']);
+        $logs = DB::table('user_activity_logs')->count();
+        DB::table('academic_catalog_control')->increment('revision');
+        $this->assertSame($saved, $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], $id));
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $next = app(SharedMarkContinuationPublication::class);
+        $fresh = $next->preview($p[1], $publication, $id);
+        $this->assertCount(1, $fresh['eligible_offerings']);
+        $this->assertSame(1, $fresh['eligible_offerings'][0]['course_offering_id']);
+        $nextId = (string) Str::uuid();
+        $published = $next->approve($p[1], $fresh, CompletionData::hash($fresh), $fresh['expected_revision'], $nextId);
+        $this->assertSame(2, $published['approved_offerings']);
+        $this->assertSame(1, $published['newly_approved_offerings']);
+        $this->assertSame('VERIFIED', app(SharedMarkPublication::class)->verify($p[1], $nextId)['status']);
+        $this->assertSame($before[0], DB::table('student_course_results')->get()->toJson());
+        $this->assertSame($before[1], DB::table('student_grade_components')->get()->toJson());
+        $this->assertSame(2.88, app(GradeService::class)->calculateGpa(Student::findOrFail(1), 1, 1)['gpa']);
+    }
+
+    public function test_historical_shared_replacement_registration_correction_protects_current_enrollment_and_unknown_source_marks(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $current = [['row' => 2, 'student_number' => 'S2', 'course_code' => 'BR111', 'year' => '2025-2026']];
+        $manifest['current_enrollment_hash'] = CompletionData::hash($current);
+        $review = app(ExperimentalRegistrationCorrection::class)->preview($p[1], $manifest, $p[2], $authority, $current);
+        $this->assertSame('BLOCKED', $review['status']);
+        $this->assertContains('not_a_reviewed_source_exclusion', $review['actions'][0]['blockers']);
+        $this->assertSame(1, DB::table('student_course_registrations')->where('student_course_registration_id', 2)->value('registration_status_id'));
+    }
+
+    public static function protectedSourceResults(): array
+    {
+        return [['غير متقدم'], ['TC']];
+    }
+
+    #[DataProvider('protectedSourceResults')]
+    public function test_historical_shared_replacement_registration_correction_rejects_source_absence_and_equivalence_as_cleanup(string $result): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture('registered', [4 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S2', 'K' => '', 'R' => $result, 'S' => $result]]);
+        $review = app(ExperimentalRegistrationCorrection::class)->preview($p[1], $manifest, $p[2], $authority, []);
+        $this->assertSame('BLOCKED', $review['status']);
+        $this->assertContains('not_a_reviewed_source_exclusion', $review['actions'][0]['blockers']);
+        $this->assertFalse(DB::table('student_course_results')->where('student_course_registration_id', 2)->exists());
+    }
+
+    public function test_historical_shared_replacement_registration_correction_changed_uuid_content_and_receipt_tampering_fail(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $service = app(ExperimentalRegistrationCorrection::class);
+        $review = $service->preview($p[1], $manifest, $p[2], $authority, []);
+        $id = (string) Str::uuid();
+        $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+        $changed = $manifest;
+        $changed['reason'] = 'Different intended correction';
+        try {
+            $service->apply($p[1], $changed, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+            $this->fail('UUID content changed');
+        } catch (AcademicCatalogException $e) {
+            $this->assertSame('experimental_registration_operation_content_changed', $e->errorCode);
+        }
+        $event = DB::table('user_activity_logs')->where('action_code', 'student_completion.experimental_registration_voided')->first();
+        $v = json_decode($event->description, true, flags: JSON_THROW_ON_ERROR);
+        $v['value']['components_hash'] = str_repeat('0', 64);
+        DB::table('user_activity_logs')->where('activity_log_id', $event->activity_log_id)->update(['description' => CompletionData::json($v)]);
+        $this->assertSame('CHANGED', app(SharedMarkPublication::class)->verify($p[1], $publication)['status']);
+    }
+
+    public function test_historical_shared_replacement_registration_correction_stale_and_authorization_loss_never_write(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $service = app(ExperimentalRegistrationCorrection::class);
+        $review = $service->preview($p[1], $manifest, $p[2], $authority, []);
+        $id = (string) Str::uuid();
+        DB::table('academic_catalog_control')->increment('revision');
+        try {
+            $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+            $this->fail('Stale correction wrote');
+        } catch (AcademicCatalogException $e) {
+            $this->assertSame('experimental_registration_stale', $e->errorCode);
+        }
+        $this->assertFalse(DB::table('user_activity_logs')->where('action_code', 'student_completion.experimental_registration_result')->exists());
+        DB::table('roles')->where('role_id', 1)->update(['role_code' => 'exam_officer']);
+        try {
+            $service->status($p[1], $id);
+            $this->fail('Read without root authority');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertSame(1, DB::table('student_course_registrations')->where('student_course_registration_id', 2)->value('registration_status_id'));
+    }
+
+    public function test_historical_shared_replacement_registration_correction_rejects_reinterpreted_source_authority(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $changed = $authority;
+        $changed['preparation_note'] = 'Different intended source interpretation';
+        $manifest['authority_hash'] = CompletionData::hash($changed);
+        $this->expectException(AcademicCatalogException::class);
+        $this->expectExceptionMessage('Experimental registration correction stopped');
+        app(ExperimentalRegistrationCorrection::class)->preview($p[1], $manifest, $p[2], $changed, []);
+    }
+
+    public function test_historical_shared_replacement_registration_correction_cannot_be_reactivated_as_an_ordinary_drop(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $service = app(ExperimentalRegistrationCorrection::class);
+        $review = $service->preview($p[1], $manifest, $p[2], $authority, []);
+        $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], (string) Str::uuid());
+        $method = new \ReflectionMethod(RegistrationService::class, 'findReactivatableRegistration');
+        $this->expectException(RegistrationException::class);
+        $method->invoke(app(RegistrationService::class), 2, 1);
+    }
+
+    public function test_historical_shared_replacement_registration_correction_failure_rolls_back_status_and_row_receipts(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $service = app(ExperimentalRegistrationCorrection::class);
+        $review = $service->preview($p[1], $manifest, $p[2], $authority, []);
+        $before = DB::table('student_course_registrations')->get()->toJson();
+        $logs = DB::table('user_activity_logs')->count();
+        $injected = false;
+        DB::listen(function ($q) use (&$injected) {
+            if (! $injected && str_starts_with(strtolower($q->sql), 'insert into "user_activity_logs"')) {
+                $injected = true;
+                throw new \RuntimeException('Synthetic failure after registration write');
+            }
+        });
+        try {
+            $service->apply($p[1], $manifest, $p[2], $authority, [], $review, CompletionData::hash($review), $review['expected_revision'], (string) Str::uuid());
+            $this->fail('Synthetic failure not raised');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Synthetic failure after registration write', $e->getMessage());
+        }
+        $this->assertTrue($injected);
+        $this->assertSame($before, DB::table('student_course_registrations')->get()->toJson());
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+    }
+
+    public function test_historical_shared_replacement_registration_correction_command_uses_persisted_artifacts_and_separate_approval(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        $authorityPath = $this->path('-correction-authority.json');
+        CompletionFiles::write($authorityPath, $authority);
+        $manifest['source_file_sha256'] = hash_file('sha256', $p[5][0]['path']);
+        $manifest['authority_file_sha256'] = hash_file('sha256', $authorityPath);
+        $manifestPath = $this->path('-correction-targets.json');
+        CompletionFiles::write($manifestPath, $manifest);
+        $args = ['--actor' => '1', '--manifest' => $manifestPath, '--manifest-sha256' => hash_file('sha256', $manifestPath),
+            '--source' => $p[5][0]['path'], '--source-sha256' => $manifest['source_file_sha256'],
+            '--authority' => $authorityPath, '--authority-sha256' => $manifest['authority_file_sha256'], '--workbook' => $p[6]];
+        $reviewPath = $this->path('-correction-live-review.json');
+        $before = DB::table('user_activity_logs')->count();
+        $this->assertSame(0, Artisan::call('transcript-replacement:experimental-registrations', $args + ['action' => 'preview', '--output' => $reviewPath]), Artisan::output());
+        $this->assertSame($before, DB::table('user_activity_logs')->count());
+        $review = json_decode(file_get_contents($reviewPath), true, flags: JSON_THROW_ON_ERROR);
+        $id = (string) Str::uuid();
+        $apply = $args + ['action' => 'apply', '--review' => $reviewPath, '--review-sha256' => hash_file('sha256', $reviewPath),
+            '--review-hash' => CompletionData::hash($review), '--expected-revision' => $review['expected_revision'], '--operation-id' => $id,
+            '--confirm' => 'void-reviewed-empty-experimental-registrations'];
+        $savedPath = $this->path('-correction-result.json');
+        $this->assertSame(0, Artisan::call('transcript-replacement:experimental-registrations', $apply + ['--output' => $savedPath]), Artisan::output());
+        $replayPath = $this->path('-correction-replay.json');
+        $this->assertSame(0, Artisan::call('transcript-replacement:experimental-registrations', $apply + ['--output' => $replayPath]), Artisan::output());
+        $this->assertSame(file_get_contents($savedPath), file_get_contents($replayPath));
+        foreach (['status', 'verify'] as $action) {
+            $this->assertSame(0, Artisan::call('transcript-replacement:experimental-registrations', ['action' => $action, '--actor' => '1', '--operation-id' => $id, '--output' => $this->path('-'.$action.'.json')]), Artisan::output());
+        }
+        $this->assertSame(2, DB::table('grade_approvals')->where('course_offering_id', 1)->value('approval_status_id'));
+        $approvalPath = $this->path('-continuation.json');
+        $this->assertSame(0, Artisan::call('transcript-replacement:import-marks', ['action' => 'approval-preview', '--actor' => '1', '--previous-approval-operation-id' => $publication,
+            '--registration-correction-operation-id' => $id, '--output' => $approvalPath]), Artisan::output());
+        $next = json_decode(file_get_contents($approvalPath), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $next['eligible_offerings']);
+    }
+
+    public function test_historical_shared_replacement_registration_correction_never_treats_zero_as_empty(): void
+    {
+        [$p, $authority, $publication, $manifest] = $this->registrationCorrectionFixture();
+        DB::table('student_grade_components')->where('student_course_registration_id', 2)->update(['mark' => '0.00']);
+        // A current, independently captured publication baseline still cannot authorize a populated component.
+        $this->expectException(AcademicCatalogException::class);
+        app(ExperimentalRegistrationCorrection::class)->preview($p[1], $manifest, $p[2], $authority, []);
     }
 
     public function test_historical_shared_replacement_approved_binding_cannot_replace_the_canonical_student_relationship(): void

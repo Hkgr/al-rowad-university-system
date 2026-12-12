@@ -1,0 +1,118 @@
+{
+  "date": "2026-12-12",
+  "base_commit": "4a2786ac5d75de8cbb789272bcc752fa31c767a1",
+  "scope": "Backend, synthetic tests and documentation only. No production connection or apply.",
+  "offline_preparation": {
+    "affected_offerings": 104,
+    "classifications": {
+      "SOURCE_CODE_MAPS_TO_DIFFERENT_APPROVED_SUBJECT": 9,
+      "SOURCE_ONLY_IN_OTHER_PERIOD": 157,
+      "STUDENT_ABSENT_FROM_SOURCE": 105,
+      "SUBJECT_ABSENT_FROM_STUDENT_SOURCE": 161
+    },
+    "conditionally_fully_covered_offerings": 41,
+    "current_source_intersections": 0,
+    "database_connections": 0,
+    "database_writes": false,
+    "manifest_hash": "21af6dc8d429043d4710ff550997ea420c2c3400a7a4fcb833c273d7799f6d46",
+    "manifest_sha256": "67b318dd460048f6172f7f66848565674fbef52ed70e47d58de1a02e751d56cc",
+    "php_peak_bytes": 322961408,
+    "protected_current_source_rows": 7,
+    "registration_statuses": {
+      "completed": 167,
+      "registered": 265
+    },
+    "remaining_uncovered_registrations_after_proposed_correction": 343,
+    "status": "OFFLINE_TARGET_PREPARATION_NOT_LIVE_REVIEW",
+    "students": 101,
+    "targets": 432
+  },
+  "mariadb_synthetic_acceptance": {
+    "check_count": 24,
+    "checks": [
+      "separate_first_approval_is_partial_with_uncovered_completed_registration",
+      "unknown_direct_fk_blocks_empty_registration_correction",
+      "persisted_preview_command_succeeds",
+      "read_only_preview_has_no_locking_reads",
+      "utc_timestamp_snapshot_matches_plus_three_live_without_preview_writes",
+      "independent_catalog_first_registration_change_blocks_old_review",
+      "stale_attempt_has_no_status_write_or_receipt",
+      "explicit_fresh_preview",
+      "two_independent_connections_same_uuid_one_commit_and_exact_replay",
+      "lost_response_recovered_exact_result_before_revision_check",
+      "exactly_one_audited_registration_correction",
+      "unchanged_content_students",
+      "unchanged_content_student_course_results",
+      "unchanged_content_student_grade_components",
+      "unchanged_content_historical_exam_outcomes",
+      "unchanged_content_registration_credit_evidence",
+      "unchanged_content_grade_approvals",
+      "unchanged_content_grade_part_approvals",
+      "both_receipts_verify_with_exact_committed_correction_proof",
+      "only_newly_fully_covered_offering_becomes_eligible",
+      "explicit_continuation_keeps_previous_approval_and_adds_one",
+      "latest_cumulative_publication_verifies",
+      "continuation_replay_does_not_repeat_approval",
+      "official_marks_and_announcement_dates_unchanged_after_publication"
+    ],
+    "elapsed_seconds": 49.776,
+    "limits": [
+      "Synthetic correctness/concurrency fixture; not a full-size production rehearsal.",
+      "No real source data or SQL imported."
+    ],
+    "php_peak_bytes": 48234496,
+    "php_version": "8.4.14",
+    "server_version": "10.11.18-MariaDB",
+    "synthetic_only": true
+  },
+  "phpunit": {
+    "focused": {
+      "tests": 178,
+      "passed": 178,
+      "assertions": 2258,
+      "duration_ms": 97973
+    },
+    "affected": {
+      "tests": 252,
+      "passed": 251,
+      "assertions": 7302,
+      "duration_ms": 197535,
+      "inherited_failure": "StudentRegistrationLifecycleContractTest::test_withdrawal_review_requires_actual_advisor_role_and_assigned_permission expects effectivePermissions(), baseline service uses hasPermission(); reproduced against exported unchanged baseline sources."
+    },
+    "lifecycle_gpa": {
+      "tests": 45,
+      "passed": 45,
+      "assertions": 529,
+      "duration_ms": 19374
+    }
+  },
+  "inherited_unexecuted_suite": "SemesterRegistrationModificationsPhase5BehaviorTest cannot load because its private seed() conflicts with the installed Laravel TestCase public seed(); reproduced using baseline file.",
+  "checks": {
+    "php_syntax": "All 13 changed/new PHP files passed.",
+    "composer_validate": "PASS",
+    "composer_platform_requirements": "PASS, PHP 8.4.14",
+    "pint": "PASS on 11 changed/new files; existing style errors in ExamEvidence and RegistrationService reproduced on baseline copies, without broad reformatting.",
+    "static_contracts": [
+      "course_result_symbols_phase1",
+      "course_result_symbols_phase2",
+      "exam_manual_grade_entry",
+      "student_transcript_export_unification",
+      "semester_registration_minimum_cancellation_replacement_phase6"
+    ],
+    "diff_check": "PASS"
+  },
+  "private_preview_package": {
+    "filename": "alrowad-empty-registration-review-20261212-r2.zip",
+    "bytes": 17963,
+    "sha256": "9325ad1727120159f6dcc6b189cf492e22e4c8b7bbc6f19899ffe6f52c02e868",
+    "live_execution": "NOT EXECUTED",
+    "contains_mutation_launcher": false
+  },
+  "limits": [
+    "The synthetic MariaDB fixture is not a full-size 432-row production rehearsal.",
+    "Offline source preparation is not live authorization; all 432 targets are revalidated on the server.",
+    "No browser, visual or PDF acceptance performed; no UI/PDF changes in this increment.",
+    "No real SQL snapshot was imported.",
+    "No production connection, deployment, merge or real data application."
+  ]
+}

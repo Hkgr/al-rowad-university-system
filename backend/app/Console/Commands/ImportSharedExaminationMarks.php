@@ -7,6 +7,7 @@ use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkContinuationPublication;
 use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Services\TranscriptReplacement\SharedMarkStudentHold;
@@ -17,7 +18,8 @@ final class ImportSharedExaminationMarks extends Command
     protected $signature = 'transcript-replacement:import-marks {action : preflight|preview|append-preview|apply|status|verify|approval-preview|approve|approval-status|verify-approval|hold-preview|freeze|hold-status|verify-hold}
         {--actor=} {--source=} {--source-hash=} {--workbook=} {--reset-operation-id=}
         {--authority=} {--authority-hash=} {--previous-import-operation-id=}
-        {--review=} {--review-sha256=} {--review-hash=} {--expected-revision=} {--operation-id=} {--import-operation-id=} {--confirm=} {--output=}';
+        {--review=} {--review-sha256=} {--review-hash=} {--expected-revision=} {--operation-id=} {--import-operation-id=} {--confirm=} {--output=}
+        {--previous-approval-operation-id=} {--registration-correction-operation-id=}';
 
     protected $description = 'Separately review and explicitly import qualified shared-source results, pending ordinary offering approval.';
 
@@ -54,14 +56,19 @@ final class ImportSharedExaminationMarks extends Command
             } elseif (in_array($action, ['hold-status', 'verify-hold'], true)) {
                 $result = $action === 'hold-status' ? $holds->status($actor, $this->required('operation-id')) : $holds->verify($actor, $this->required('operation-id'));
             } elseif ($action === 'approval-preview') {
-                $result = $publication->preview($actor, $this->required('import-operation-id'));
+                if ($this->option('previous-approval-operation-id') !== null || $this->option('registration-correction-operation-id') !== null) {
+                    $result = app(SharedMarkContinuationPublication::class)->preview($actor, $this->required('previous-approval-operation-id'), $this->required('registration-correction-operation-id'));
+                } else {
+                    $result = $publication->preview($actor, $this->required('import-operation-id'));
+                }
             } elseif ($action === 'approve') {
                 if ($this->option('confirm') !== 'approve-reviewed-source-offerings-only') {
                     throw new \InvalidArgumentException('A separate explicit approval is required: --confirm=approve-reviewed-source-offerings-only');
                 }
                 $this->fingerprint('review', 'review-sha256');
                 $review = json_decode(file_get_contents($this->required('review')), true, flags: JSON_THROW_ON_ERROR);
-                $result = $publication->approve($actor, $review, $this->required('review-hash'), $this->required('expected-revision'), $this->required('operation-id'));
+                $writer = ($review['contract'] ?? null) === SharedMarkContinuationPublication::REVIEW ? app(SharedMarkContinuationPublication::class) : $publication;
+                $result = $writer->approve($actor, $review, $this->required('review-hash'), $this->required('expected-revision'), $this->required('operation-id'));
             } elseif (in_array($action, ['approval-status', 'verify-approval'], true)) {
                 $result = $action === 'approval-status' ? $publication->status($actor, $this->required('operation-id')) : $publication->verify($actor, $this->required('operation-id'));
             } elseif (in_array($action, ['preflight', 'preview', 'append-preview', 'apply'], true)) {

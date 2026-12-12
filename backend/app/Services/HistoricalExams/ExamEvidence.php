@@ -29,12 +29,18 @@ final class ExamEvidence
     public function verify(User $actor,array $expected): bool
     {
         $state=app(ExamDatabase::class)->read($actor);
+        $registrationRows=array_column($state['student_course_registrations'],null,'student_course_registration_id');
+        $changedRegistrations=[];
+        foreach($expected['student_course_registrations']??[] as $id=>$hash)if(isset($registrationRows[$id])&&!hash_equals($hash,CompletionData::hash($registrationRows[$id])))$changedRegistrations[]=(int)$id;
+        $corrections=\App\Services\TranscriptReplacement\ExperimentalRegistrationCorrectionEvidence::explanations($changedRegistrations,$state);
         $chains=[];
         foreach($expected as $table=>$hashes) {
             $rows=array_column($state[$table]??[],null,self::KEYS[$table]);
             foreach($hashes as $id=>$hash) {
                 if(!isset($rows[$id]))return false;
-                if(!hash_equals($hash,CompletionData::hash($rows[$id]))&&!$this->adoptedTransition($table,(string)$id,$hash,$rows[$id],$state,$chains))return false;
+                if(!hash_equals($hash,CompletionData::hash($rows[$id]))&&!$this->adoptedTransition($table,(string)$id,$hash,$rows[$id],$state,$chains)
+                    &&!($table==='student_course_registrations'&&isset($corrections[$id])&&hash_equals($corrections[$id]['before'],$hash)
+                        &&hash_equals($corrections[$id]['after'],CompletionData::hash($rows[$id]))))return false;
             }
         }return true;
     }

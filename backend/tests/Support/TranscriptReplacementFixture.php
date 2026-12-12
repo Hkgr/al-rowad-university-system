@@ -35,7 +35,7 @@ final class TranscriptReplacementFixture
         return self::writeSheets($path, $sheets);
     }
 
-    public static function writeShared(string $path, array $replace = [], bool $omitPrimary = false, array $planReplace = []): string
+    public static function writeShared(string $path, array $replace = [], bool $omitPrimary = false, array $planReplace = [], ?array $currentRows = null): string
     {
         $headers = ['B' => 'العام الدراسي', 'D' => 'الكلية', 'E' => 'رقم الفصل', 'F' => 'رمز المقرر',
             'G' => 'الساعات المعتمدة', 'H' => 'المادة', 'I' => 'الرقم الجامعي', 'K' => 'درجة اعمال(1)',
@@ -64,6 +64,9 @@ final class TranscriptReplacementFixture
         if (! $omitPrimary) {
             $sheets['قاعدة_البيانات (2)'] = $rows;
         }
+        if ($currentRows !== null) {
+            $sheets['سجل_التسجيلات'] = [1 => ['A' => 'الرقم الجامعي', 'E' => 'العام الدراسي', 'F' => 'رمز المقرر']] + $currentRows;
+        }
 
         return self::writeSheets($path, $sheets);
     }
@@ -80,7 +83,7 @@ final class TranscriptReplacementFixture
         foreach ($sheets as $name => $values) {
             $i++;
             $sheetXml .= '<sheet name="'.$name.'" sheetId="'.$i.'" r:id="r'.$i.'"/>';
-            $relXml .= '<Relationship Id="r'.$i.'" Target="worksheets/sheet'.$i.'.xml"/>';
+            $relXml .= '<Relationship Id="r'.$i.'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'.$i.'.xml"/>';
             $body = '';
             foreach ($values as $row => $cells) {
                 $body .= '<row r="'.$row.'">';
@@ -101,6 +104,12 @@ final class TranscriptReplacementFixture
         }
         $z->addFromString('xl/workbook.xml', '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'.$sheetXml.'</sheets></workbook>');
         $z->addFromString('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'.$relXml.'</Relationships>');
+        $z->addFromString('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+        $types = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/>';
+        for ($n = 1; $n <= $i; $n++) {
+            $types .= '<Override PartName="/xl/worksheets/sheet'.$n.'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+        }
+        $z->addFromString('[Content_Types].xml', $types.'</Types>');
         $z->close();
 
         return hash_file('sha256', $path);
