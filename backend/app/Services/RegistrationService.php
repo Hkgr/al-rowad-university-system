@@ -858,7 +858,7 @@ class RegistrationService
 
     private function findReactivatableRegistration(int $studentId, int $courseOfferingId): ?StudentCourseRegistration
     {
-        return StudentCourseRegistration::query()
+        $registration = StudentCourseRegistration::query()
             ->with('registrationStatus')
             ->where('student_id', $studentId)
             ->where('course_offering_id', $courseOfferingId)
@@ -867,6 +867,14 @@ class RegistrationService
                 fn (Builder $query) => $query->whereIn('status_code', StudentCourseRegistration::REACTIVATABLE_STATUSES)
             )
             ->first();
+
+        // An explicitly voided experimental entry is historical correction evidence,
+        // not an ordinary student drop that may be silently reactivated.
+        if ($registration && \App\Services\TranscriptReplacement\ExperimentalRegistrationCorrectionEvidence::hasCorrection((int) $registration->getKey())) {
+            throw RegistrationException::liveWorkflowRequired();
+        }
+
+        return $registration;
     }
 
     private function lockedRegistrationForOffering(int $studentId, int $courseOfferingId): ?StudentCourseRegistration
