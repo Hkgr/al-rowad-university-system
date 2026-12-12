@@ -1,6 +1,7 @@
 <?php
 
 /** Invoked only by the explicit fresh-database MariaDB harness. Synthetic data, installed guards. */
+use AlRowad\Operator\ExperimentalRegistrationPreview\ReadOnlySqlGuard;
 use App\Models\User;
 use App\Services\HistoricalExams\ExamDatabase;
 use App\Services\StudentCompletion\CompletionData;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\Support\SharedMarkMariaFixture;
 use Tests\Support\TranscriptReplacementFixture;
+
+require_once dirname(__DIR__, 2).'/tools/experimental-registration-preview/ReadOnlySqlGuard.php';
 
 $start = microtime(true);
 SharedMarkMariaFixture::initialize();
@@ -102,6 +105,23 @@ CompletionFiles::write($output.'/manifest.json', $manifest);
 $previewPath = $output.'/preview.json';
 $previewLocks = [];
 $readingPreview = true;
+$previewGuard = new ReadOnlySqlGuard;
+$guardMode = 'old';
+$oldRejection = null;
+DB::connection()->beforeExecuting(function ($sql) use (&$readingPreview, &$guardMode, &$oldRejection, $previewGuard) {
+    if (! $readingPreview) {
+        return;
+    }
+    if ($guardMode === 'old') {
+        $clean = preg_replace("/'(?:''|[^'])*'/s", "''", $sql);
+        if (preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|CALL|ALTER|DROP|CREATE|TRUNCATE|GRANT|REVOKE|SET|GET_LOCK|RELEASE_LOCK)\b/i', $clean, $match)) {
+            $oldRejection = strtoupper($match[0]);
+            throw new RuntimeException('Synthetic reproduction of the r2 read-only guard rejection.');
+        }
+    } else {
+        $previewGuard->assertRead($sql);
+    }
+});
 DB::listen(function ($q) use (&$previewLocks, &$readingPreview) {
     if ($readingPreview && str_contains(strtolower($q->sql), 'for update')) {
         $previewLocks[] = $q->sql;
@@ -110,12 +130,17 @@ DB::listen(function ($q) use (&$previewLocks, &$readingPreview) {
 $args = ['--actor' => '1', '--manifest' => $output.'/manifest.json', '--manifest-sha256' => hash_file('sha256', $output.'/manifest.json'), '--source' => $output.'/source.json',
     '--source-sha256' => hash_file('sha256', $output.'/source.json'), '--authority' => $output.'/authority.json', '--authority-sha256' => hash_file('sha256', $output.'/authority.json'), '--workbook' => $workbook];
 $count = DB::table('user_activity_logs')->count();
+$oldCode = Artisan::call('transcript-replacement:experimental-registrations', $args + ['action' => 'preview', '--output' => $output.'/old-guard-review.json']);
+$check($oldCode === 1 && $oldRejection === 'REPLACE' && ! file_exists($output.'/old-guard-review.json'), 'old_guard_reproduces_replace_function_false_positive_through_actual_preview');
+$check(DB::table('user_activity_logs')->count() === $count, 'old_guard_failure_has_no_receipt_or_academic_write');
+$guardMode = 'new';
 $previewCode = Artisan::call('transcript-replacement:experimental-registrations', $args + ['action' => 'preview', '--output' => $previewPath]);
 if ($previewCode !== 0) {
     throw new RuntimeException(Artisan::output());
 }
 $check(true, 'persisted_preview_command_succeeds');
 $readingPreview = false;
+$check($previewGuard->rejections() === [], 'actual_private_guard_accepts_complete_preview_and_real_schema_introspection');
 $check($previewLocks === [], 'read_only_preview_has_no_locking_reads');
 $r = json_decode(file_get_contents($previewPath), true, flags: JSON_THROW_ON_ERROR);
 $check($r['status'] === 'REVIEW_REQUIRED' && DB::table('user_activity_logs')->count() === $count, 'utc_timestamp_snapshot_matches_plus_three_live_without_preview_writes');

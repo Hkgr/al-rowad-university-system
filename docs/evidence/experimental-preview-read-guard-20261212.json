@@ -1,0 +1,88 @@
+{
+  "contract": "experimental-registration-preview.read-guard-verification.v1",
+  "root_cause": "The r2 regex misclassified the read-only REPLACE() function in real schema introspection SELECT/CTE queries as a write statement.",
+  "guard_file_sha256": "00aacd1990fa53dbdbaab2a6111ee2502fc4dff7543cf2bfe2d719ac014de3d5",
+  "immutable_targets_sha256": "67b318dd460048f6172f7f66848565674fbef52ed70e47d58de1a02e751d56cc",
+  "target_file_unchanged_from_r2": true,
+  "preparation_evidence_unchanged_from_r2": true,
+  "unit_tests": {
+    "tests": 31,
+    "assertions": 80,
+    "passed": 31
+  },
+  "focused_tests": {
+    "tests": 45,
+    "assertions": 163,
+    "passed": 45,
+    "duration_ms": 11879
+  },
+  "synthetic_mariadb": {
+    "check_count": 27,
+    "checks": [
+      "separate_first_approval_is_partial_with_uncovered_completed_registration",
+      "unknown_direct_fk_blocks_empty_registration_correction",
+      "old_guard_reproduces_replace_function_false_positive_through_actual_preview",
+      "old_guard_failure_has_no_receipt_or_academic_write",
+      "persisted_preview_command_succeeds",
+      "actual_private_guard_accepts_complete_preview_and_real_schema_introspection",
+      "read_only_preview_has_no_locking_reads",
+      "utc_timestamp_snapshot_matches_plus_three_live_without_preview_writes",
+      "independent_catalog_first_registration_change_blocks_old_review",
+      "stale_attempt_has_no_status_write_or_receipt",
+      "explicit_fresh_preview",
+      "two_independent_connections_same_uuid_one_commit_and_exact_replay",
+      "lost_response_recovered_exact_result_before_revision_check",
+      "exactly_one_audited_registration_correction",
+      "unchanged_content_students",
+      "unchanged_content_student_course_results",
+      "unchanged_content_student_grade_components",
+      "unchanged_content_historical_exam_outcomes",
+      "unchanged_content_registration_credit_evidence",
+      "unchanged_content_grade_approvals",
+      "unchanged_content_grade_part_approvals",
+      "both_receipts_verify_with_exact_committed_correction_proof",
+      "only_newly_fully_covered_offering_becomes_eligible",
+      "explicit_continuation_keeps_previous_approval_and_adds_one",
+      "latest_cumulative_publication_verifies",
+      "continuation_replay_does_not_repeat_approval",
+      "official_marks_and_announcement_dates_unchanged_after_publication"
+    ],
+    "elapsed_seconds": 47.018,
+    "limits": [
+      "Synthetic correctness/concurrency fixture; not a full-size production rehearsal.",
+      "No real source data or SQL imported."
+    ],
+    "php_peak_bytes": 48234496,
+    "php_version": "8.4.14",
+    "server_version": "10.11.18-MariaDB",
+    "synthetic_only": true
+  },
+  "production_connection_performed": false,
+  "live_r3_preview_performed": false,
+  "application_deployment_required_for_r3_launcher": false,
+  "base_commit": "0f8160470bac1191fca9fdd3bdf7c0d084aa6c30",
+  "archive_filename": "alrowad-empty-registration-review-20261212-r3.zip",
+  "archive_bytes": 20964,
+  "archive_sha256": "4c4bde77b5afc82c382e6e9ed207ddafeecaa20e2218f61de7b1ae563f954111",
+  "checks": {
+    "php_syntax": "PASS (three PHP files and package launcher)",
+    "pint": "PASS (three PHP files)",
+    "composer_validate": "PASS",
+    "composer_platform_requirements": "PASS",
+    "static_contracts": [
+      "course_result_symbols_phase1",
+      "course_result_symbols_phase2",
+      "semester_registration_minimum_cancellation_replacement_phase6"
+    ],
+    "diff_check": "PASS",
+    "private_archive_checksums": "PASS",
+    "package_guard_equals_tested_source": true,
+    "bash_syntax": "PASS"
+  },
+  "limits": [
+    "Synthetic database only; no real source snapshot imported.",
+    "The real r3 live preview has not been executed.",
+    "No production connection or academic data application.",
+    "No full-size 432-row application rehearsal."
+  ]
+}
