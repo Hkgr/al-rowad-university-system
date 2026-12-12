@@ -1,0 +1,292 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Exceptions\AcademicCatalogException;
+use App\Models\StudentCourseRegistration;
+use App\Services\AcademicCatalogTransaction;
+use App\Services\StudentCompletion\CompletionData;
+use App\Services\StudentCompletion\CompletionFiles;
+use App\Services\TranscriptReplacement\SharedMarkPublication;
+use App\Services\TranscriptReplacement\SharedMarkSupplement;
+use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
+use App\Services\TranscriptReplacement\TranscriptWorkbookSource;
+use App\Support\HistoricalOutcomeGuard;
+use App\Support\SharedExaminationOutcome;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\TranscriptReplacementFixture;
+
+/** Real persisted source/review, canonical writer, receipts and read projections; no live data. */
+final class SharedMarkSupplementTest extends SharedMarkImportTest
+{
+    private function fixture(): array
+    {
+        Schema::create('student_statuses', function (Blueprint $t) {
+            $t->increments('student_status_id');
+            $t->string('status_code');
+        });
+        DB::table('student_statuses')->insert(['student_status_id' => 1, 'status_code' => 'active']);
+        Schema::table('students', fn (Blueprint $t) => $t->integer('student_status_id')->default(1));
+        DB::table('courses')->insert(['course_id' => 2, 'course_code' => 'BR121', 'course_name' => 'برمجة (2) C++', 'credit_hours' => 3,
+            'theoretical_hours' => 2, 'practical_hours' => 1, 'is_active' => 1]);
+        DB::table('course_departments')->insert(['course_id' => 2, 'department_id' => 1]);
+        DB::table('program_courses')->insert(['program_course_id' => 2, 'academic_program_id' => 1, 'course_id' => 2, 'is_active' => 1, 'academic_level_id' => 1, 'recommended_semester_id' => 1]);
+        DB::table('course_offerings')->insert(['course_offering_id' => 2, 'course_id' => 2, 'academic_year_id' => 1, 'semester_id' => 1,
+            'academic_program_id' => 1, 'department_id' => 1, 'status' => 'closed']);
+        DB::table('student_course_registrations')->where('student_course_registration_id', 2)->update(['course_offering_id' => 2]);
+        $p = $this->prepared([3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'E' => '3', 'F' => 'BR121', 'H' => 'برمجة (2) C++',
+            'I' => 'S2', 'K' => '-', 'L' => '-', 'M' => null, 'N' => null, 'O' => null, 'P' => null, 'Q' => '0', 'R' => 'غير متقدم', 'S' => 'غير متقدم']], null,
+            [3 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR121', 'D' => 'برمجة (2) C++', 'G' => '3']]);
+        [$p, $authority] = $this->approvedReview($p);
+        $saved = $this->applyPrepared($p);
+        $pub = app(SharedMarkPublication::class);
+        $pubReview = $pub->preview($p[1], $saved['operation_id']);
+        $published = $pub->approve($p[1], $pubReview, CompletionData::hash($pubReview), $pubReview['expected_revision'], (string) Str::uuid());
+        $secondary = $this->path('-secondary.xlsm');
+        $secondarySha = TranscriptReplacementFixture::write($secondary, [2 => ['A' => 'RU-FIE', 'B' => 'الهندسة المعلوماتية وتقاناتها', 'C' => null,
+            'D' => '3', 'E' => 'BR121', 'F' => 'برمجة (2) C++', 'G' => '3', 'H' => 'S2', 'J' => '19', 'K' => '31', 'L' => '50',
+            'M' => 'ناجح شرطي', 'R' => '2025/2026']]);
+        $cells = app(TranscriptWorkbookSource::class)->consumeSelectedSheets($secondary, $secondarySha, ['OutcomeofMater'], function ($sheets) {
+            foreach ($sheets['OutcomeofMater'] as $row => $values) {
+                if ($row === 2) {
+                    return $values;
+                }
+            }
+            throw new \RuntimeException('Synthetic selected row absent');
+        });
+        $typed = [];
+        foreach ($cells as $column => $cell) {
+            $typed[$column] = ['type' => 's', 'value' => $cell['value'] ?? null, 'cached' => null];
+        }
+        $missing = array_values(array_filter($p[2]['marks'], fn ($r) => $r['reference']['row'] === 3))[0];
+        $selection = ['contract' => SharedMarkSupplementSource::SELECTION, 'source_workbook_hashes' => ['primary' => $p[2]['source']['sha256'], 'secondary' => $secondarySha],
+            'rows' => [['student_number' => 'S2', 'student_id' => 2, 'academic_program_id' => 1, 'course_id' => 2, 'registration_id' => 2, 'offering_id' => 2,
+                'academic_year' => '2025-2026', 'semester_order' => 1, 'approved_supplement' => ['row' => 2, 'source_cells' => $typed],
+                'primary_source_rows_preserved' => [['row' => 3, 'original_source_row_hash' => $missing['row_hash']]]]]];
+        $identities = ['contract' => SharedMarkSupplementSource::IDENTITIES, 'rows' => [['student_number' => 'S2', 'student_id' => 2, 'academic_program_id' => 1]]];
+        $source = app(SharedMarkSupplementSource::class)->prepare($p[6], $secondary, $selection, $identities, $authority, $p[2]);
+        $sourcePath = $this->path('-supplement-source.json');
+        CompletionFiles::write($sourcePath, $source);
+        $source = json_decode(file_get_contents($sourcePath), true, flags: JSON_THROW_ON_ERROR);
+
+        return compact('p', 'authority', 'published', 'secondary', 'secondarySha', 'selection', 'identities', 'source', 'sourcePath');
+    }
+
+    private function review(array $f): array
+    {
+        $r = app(SharedMarkSupplement::class)->preview($f['p'][1], $f['source'], $f['published']['operation_id']);
+        $path = $this->path('-supplement-review.json');
+        CompletionFiles::write($path, $r);
+
+        return [json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR), [['name' => 'source', 'path' => $f['sourcePath'], 'sha256' => hash_file('sha256', $f['sourcePath'])],
+            ['name' => 'review', 'path' => $path, 'sha256' => hash_file('sha256', $path)]]];
+    }
+
+    public function test_historical_shared_replacement_supplement_persisted_preparation_and_preview_do_not_write_or_match_names(): void
+    {
+        $f = $this->fixture();
+        $queries = [];
+        DB::listen(function ($q) use (&$queries) {
+            $queries[] = $q->sql;
+        });
+        $rebuilt = app(SharedMarkSupplementSource::class)->prepare($f['p'][6], $f['secondary'], $f['selection'], $f['identities'], $f['authority'], $f['p'][2]);
+        self::assertSame([], $queries);
+        self::assertSame(CompletionData::hash($f['source']), CompletionData::hash($rebuilt));
+        $before = DB::table('user_activity_logs')->count();
+        [$review] = $this->review($f);
+        self::assertSame('REVIEW_REQUIRED', $review['status']);
+        self::assertSame(1, $review['counts']['selected']);
+        self::assertTrue($review['resolved_identity_checks'][0]['matches_current_identity']);
+        self::assertSame($before, DB::table('user_activity_logs')->count());
+        foreach ($queries as $sql) {
+            self::assertDoesNotMatchRegularExpression('/^\s*(insert|update|delete|create|alter|drop)\b|for update/i', $sql);
+        }
+        self::assertSame(1, DB::table('student_course_results')->count());
+        $changed = $f['source'];
+        $changed['resolved_identities'][0]['student_number'] = 'SYN-NOT-THE-REVIEWED-NUMBER';
+        $blocked = app(SharedMarkSupplement::class)->preview($f['p'][1], $changed, $f['published']['operation_id']);
+        self::assertSame('BLOCKED', $blocked['status']);
+        self::assertSame(1, $blocked['counts']['changed_identities']);
+        self::assertSame($before, DB::table('user_activity_logs')->count());
+    }
+
+    public function test_historical_shared_replacement_supplement_writes_once_preserves_history_and_replays_after_revision_change(): void
+    {
+        $f = $this->fixture();
+        [$r,$files] = $this->review($f);
+        $s = app(SharedMarkSupplement::class);
+        $id = (string) Str::uuid();
+        $before = DB::table('student_course_results')->get()->toJson();
+        $approvals = DB::table('grade_approvals')->get()->toJson();
+        $students = DB::table('students')->get()->toJson();
+        $components = DB::table('student_grade_components')->get()->toJson();
+        $out = $s->apply($f['p'][1], $f['source'], $r, CompletionData::hash($r), $r['expected_revision'], $id, $files);
+        self::assertSame(1, $out['newly_imported_results']);
+        self::assertSame(2, $out['imported_results']);
+        self::assertSame(0, $out['official_approvals_created']);
+        self::assertSame($before, DB::table('student_course_results')->where('student_course_registration_id', 1)->get()->toJson());
+        self::assertSame($approvals, DB::table('grade_approvals')->get()->toJson());
+        self::assertSame($students, DB::table('students')->get()->toJson());
+        self::assertSame($components, DB::table('student_grade_components')->get()->toJson());
+        self::assertSame(2, DB::table('student_course_registrations')->count());
+        $reg = StudentCourseRegistration::findOrFail(2);
+        HistoricalOutcomeGuard::preservesOutcome($reg);
+        self::assertSame(19, HistoricalOutcomeGuard::aggregateSummary($reg)['coursework_mark']);
+        self::assertNull(DB::table('student_course_results')->where('student_course_registration_id', 2)->value('result_announced_at'));
+        self::assertSame('VERIFIED', $f['p'][0]->verify($f['p'][1], $id)['status']);
+        $remaining = $s->remaining($f['p'][1], $id);
+        self::assertSame(0, $remaining['counts']['uncovered_registrations']);
+        $logs = DB::table('user_activity_logs')->count();
+        self::assertSame($out, $s->apply($f['p'][1], $f['source'], $r, CompletionData::hash($r), $r['expected_revision'], $id, $files));
+        self::assertSame($logs, DB::table('user_activity_logs')->count());
+        $e = json_decode(DB::table('historical_exam_outcomes')->where('student_course_registration_id', 2)->value('after_values'), true)['shared_source_outcome'];
+        self::assertSame(SharedExaminationOutcome::SUPPLEMENT_CONTRACT, $e['contract']);
+        self::assertSame('ناجح شرطي', $e['source_values']['recorded_outcome_label']);
+        $snapshot = HistoricalOutcomeGuard::snapshot(2);
+        $offering = (array) DB::table('course_offerings')->where('course_offering_id', 2)->first();
+        self::assertTrue(SharedExaminationOutcome::valid($e, $snapshot, $offering));
+        $changed = $e;
+        $changed['secondary_supplement']['primary_evidence'][0]['values']['I']['value'] = 'OTHER-STUDENT';
+        $changed['secondary_supplement']['primary_evidence'][0]['row_hash'] = CompletionData::hash($changed['secondary_supplement']['primary_evidence'][0]['values']);
+        self::assertFalse(SharedExaminationOutcome::valid($changed, $snapshot, $offering));
+        $sql = SharedExaminationOutcome::eligibilitySql('r.student_course_registration_id', 'g.final_mark', 's.status_code');
+        self::assertSame(1, DB::table('student_course_registrations as r')->join('student_course_results as g', 'g.student_course_registration_id', '=', 'r.student_course_registration_id')
+            ->join('result_statuses as s', 's.result_status_id', '=', 'g.result_status_id')->where('r.student_course_registration_id', 2)->whereRaw($sql)->count());
+        $changed = $e;
+        $changed['secondary_supplement']['source_cells']['O']['value'] = 'I';
+        $changed['source_row_hash'] = CompletionData::hash($changed['secondary_supplement']['source_cells']);
+        self::assertFalse(SharedExaminationOutcome::valid($changed, $snapshot, $offering));
+        $this->expectException(AcademicCatalogException::class);
+        app(SharedMarkPublication::class)->preview($f['p'][1], $id);
+    }
+
+    public function test_historical_shared_replacement_supplement_changed_identity_invalidates_parent_history_without_writes(): void
+    {
+        $f = $this->fixture();
+        DB::table('students')->where('student_id', 2)->update(['student_number' => 'CHANGED']);
+        try {
+            app(SharedMarkSupplement::class)->preview($f['p'][1], $f['source'], $f['published']['operation_id']);
+            self::fail('Changed identity accepted');
+        } catch (AcademicCatalogException $e) {
+            self::assertSame('shared_supplement_previous_publication_changed', $e->errorCode);
+        }
+        self::assertSame(1, DB::table('student_course_results')->count());
+    }
+
+    public function test_historical_shared_replacement_supplement_source_cannot_invent_missing_parts_or_change_approved_values(): void
+    {
+        $f = $this->fixture();
+        $selection = $f['selection'];
+        $selection['rows'][0]['approved_supplement']['source_cells']['J']['value'] = '-';
+        $this->expectException(\InvalidArgumentException::class);
+        app(SharedMarkSupplementSource::class)->prepare($f['p'][6], $f['secondary'], $selection, $f['identities'], $f['authority'], $f['p'][2]);
+    }
+
+    public function test_historical_shared_replacement_supplement_failure_after_outcome_insert_rolls_back_every_new_write(): void
+    {
+        $f = $this->fixture();
+        [$r,$files] = $this->review($f);
+        $before = DB::table('user_activity_logs')->count();
+        $revision = $r['expected_revision'];
+        $injected = false;
+        DB::listen(function ($q) use (&$injected) {
+            if (! $injected && str_starts_with(strtolower($q->sql), 'insert into "historical_exam_outcomes"')) {
+                $injected = true;
+                throw new \RuntimeException('Synthetic supplement interruption');
+            }
+        });
+        try {
+            app(SharedMarkSupplement::class)->apply($f['p'][1], $f['source'], $r, CompletionData::hash($r), $revision, (string) Str::uuid(), $files);
+            self::fail('Expected interruption');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Synthetic supplement interruption', $e->getMessage());
+        }
+        self::assertSame(1, DB::table('student_course_results')->count());
+        self::assertSame($before, DB::table('user_activity_logs')->count());
+        self::assertNull(DB::table('student_course_registrations')->where('student_course_registration_id', 2)->value('result_status_id'));
+        self::assertSame($revision, app(AcademicCatalogTransaction::class)->revision());
+    }
+
+    public function test_historical_shared_replacement_supplement_actual_command_prepare_apply_status_verify_and_remaining(): void
+    {
+        $f = $this->fixture();
+        $inputs = [];
+        foreach (['selection' => $f['selection'], 'identities' => $f['identities'], 'authority' => $f['authority']] as $name => $value) {
+            $file = $this->path('-'.$name.'.json');
+            CompletionFiles::write($file, $value);
+            $inputs['--'.$name] = $file;
+            $inputs['--'.$name.'-sha256'] = hash_file('sha256', $file);
+        }
+        $inputs += ['--primary-workbook' => $f['p'][6], '--secondary-workbook' => $f['secondary'], '--primary-source' => $f['p'][5][0]['path'],
+            '--primary-source-sha256' => $f['p'][5][0]['sha256']];
+        $file = $this->path('-command-source.json');
+        $before = DB::table('user_activity_logs')->count();
+        self::assertSame(0, Artisan::call('transcript-replacement:supplement-marks', $inputs + ['action' => 'prepare', '--output' => $file]), Artisan::output());
+        self::assertSame($before, DB::table('user_activity_logs')->count());
+        $base = $inputs + ['--actor' => '1', '--source' => $file, '--source-sha256' => hash_file('sha256', $file)];
+        $reviewFile = $this->path('-command-review.json');
+        self::assertSame(0, Artisan::call('transcript-replacement:supplement-marks', $base + ['action' => 'preview', '--previous-approval-operation-id' => $f['published']['operation_id'], '--output' => $reviewFile]), Artisan::output());
+        $r = json_decode(file_get_contents($reviewFile), true, flags: JSON_THROW_ON_ERROR);
+        $id = (string) Str::uuid();
+        $args = $base + ['action' => 'apply', '--review' => $reviewFile, '--review-sha256' => hash_file('sha256', $reviewFile), '--review-hash' => CompletionData::hash($r),
+            '--expected-revision' => $r['expected_revision'], '--operation-id' => $id, '--confirm' => 'append-reviewed-complete-secondary-attempts'];
+        self::assertSame(0, Artisan::call('transcript-replacement:supplement-marks', $args + ['--output' => $this->path('-command-applied.json')]), Artisan::output());
+        $logs = DB::table('user_activity_logs')->count();
+        self::assertSame(0, Artisan::call('transcript-replacement:supplement-marks', $args + ['--output' => $this->path('-command-replay.json')]), Artisan::output());
+        foreach (['status', 'verify', 'remaining'] as $action) {
+            self::assertSame(0, Artisan::call('transcript-replacement:supplement-marks', ['action' => $action, '--actor' => '1', '--operation-id' => $id, '--output' => $this->path('-command-'.$action.'.json')]), Artisan::output());
+        }
+        self::assertSame($logs, DB::table('user_activity_logs')->count());
+        self::assertSame(2, DB::table('student_course_results')->count());
+    }
+
+    public function test_historical_shared_replacement_supplement_stale_review_and_changed_uuid_content_are_controlled_conflicts(): void
+    {
+        $f = $this->fixture();
+        [$r,$files] = $this->review($f);
+        $id = (string) Str::uuid();
+        $service = app(SharedMarkSupplement::class);
+        $service->apply($f['p'][1], $f['source'], $r, CompletionData::hash($r), $r['expected_revision'], $id, $files);
+        $changed = $r;
+        $changed['unreviewed_note'] = 'different content';
+        $before = DB::table('user_activity_logs')->count();
+        try {
+            $service->apply($f['p'][1], $f['source'], $changed, CompletionData::hash($changed), $changed['expected_revision'], $id, $files);
+            self::fail('Changed UUID content accepted');
+        } catch (AcademicCatalogException $e) {
+            self::assertSame('shared_supplement_operation_content_changed', $e->errorCode);
+        }
+        try {
+            $service->apply($f['p'][1], $f['source'], $r, CompletionData::hash($r), $r['expected_revision'], (string) Str::uuid(), $files);
+            self::fail('Stale replacement accepted');
+        } catch (AcademicCatalogException $e) {
+            self::assertSame('shared_supplement_stale', $e->errorCode);
+        }
+        self::assertSame($before, DB::table('user_activity_logs')->count());
+    }
+
+    public function test_historical_shared_replacement_supplement_non_root_cannot_prepare_a_live_review_or_read_its_result(): void
+    {
+        $f = $this->fixture();
+        DB::table('roles')->where('role_id', 1)->update(['role_code' => 'exam_officer']);
+        $this->expectException(HttpException::class);
+        app(SharedMarkSupplement::class)->preview($f['p'][1], $f['source'], $f['published']['operation_id']);
+    }
+
+    public function test_historical_shared_replacement_supplement_duplicate_period_registration_is_not_selected_arbitrarily(): void
+    {
+        $f = $this->fixture();
+        $o = (array) DB::table('course_offerings')->where('course_offering_id', 2)->first();
+        DB::table('course_offerings')->insert(array_replace($o, ['course_offering_id' => 3]));
+        DB::table('student_course_registrations')->insert(['student_course_registration_id' => 3, 'student_id' => 2, 'course_offering_id' => 3, 'registration_status_id' => 1]);
+        $r = app(SharedMarkSupplement::class)->preview($f['p'][1], $f['source'], $f['published']['operation_id']);
+        self::assertSame('BLOCKED', $r['status']);
+        self::assertContains('registration_context_not_unique', $r['intents'][0]['blockers']);
+        self::assertSame(1, DB::table('student_course_results')->count());
+    }
+}

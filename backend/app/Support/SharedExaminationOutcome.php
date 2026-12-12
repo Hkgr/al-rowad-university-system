@@ -5,6 +5,9 @@ namespace App\Support;
 use App\Services\HistoricalExams\ExamProjection;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkAuthority;
+use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
+use App\Services\TranscriptReplacement\TranscriptStudyPeriod;
 use Illuminate\Support\Facades\DB;
 
 /** Explicit, individually evidenced source exceptions. Does not change the default grading policy. */
@@ -16,8 +19,19 @@ final class SharedExaminationOutcome
 
     public const AUTHORITY = 'user-approved-database2-outcomes-with-source-exceptions.2026-12-04.v1';
 
+    public const SUPPLEMENT_CONTRACT = 'shared-secondary-complete-outcome.v1';
+
     public static function evidence(array $intent, string $bundleHash, string $reviewHash, int $status): array
     {
+        if (isset($intent['secondary_supplement'])) {
+            $ordinary = $intent;
+            unset($ordinary['secondary_supplement'], $ordinary['approved_authority_hash'], $ordinary['source_attempts']);
+
+            return CompletionData::canonical(array_replace(self::evidence($ordinary, $bundleHash, $reviewHash, $status), [
+                'contract' => self::SUPPLEMENT_CONTRACT, 'authority' => SharedMarkSupplementSource::AUTHORITY,
+                'source_authority' => SharedMarkSupplementSource::AUTHORITY, 'secondary_supplement' => $intent['secondary_supplement'],
+            ]));
+        }
         $extra = isset($intent['approved_authority_hash']) ? ['approved_authority_hash' => $intent['approved_authority_hash'],
             'credit_basis' => $intent['target']['credit_basis'], 'source_attempts' => $intent['source_attempts']] : [];
 
@@ -35,12 +49,17 @@ final class SharedExaminationOutcome
 
     public static function valid(array $e, array $snapshot, array $offering): bool
     {
-        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT], true) || ($e['authority'] ?? null) !== self::AUTHORITY
-            || ($e['source_authority'] ?? null) !== SharedExamWorkbookSource::AUTHORITY
+        $supplement = ($e['contract'] ?? null) === self::SUPPLEMENT_CONTRACT;
+        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT, self::SUPPLEMENT_CONTRACT], true)
+            || ($e['authority'] ?? null) !== ($supplement ? SharedMarkSupplementSource::AUTHORITY : self::AUTHORITY)
+            || ($e['source_authority'] ?? null) !== ($supplement ? SharedMarkSupplementSource::AUTHORITY : SharedExamWorkbookSource::AUTHORITY)
             || ($e['ordinary_policy_recalculation'] ?? null) !== false || ($e['activities_invented'] ?? null) !== false
             || ! in_array($e['canonical_outcome'] ?? null, ['passed', 'failed'], true)
             || ! is_int($e['total_cents'] ?? null) || $e['total_cents'] < 0 || $e['total_cents'] > 10000
             || count($snapshot['results'] ?? []) !== 1) {
+            return false;
+        }
+        if ($supplement && ! self::validSupplement($e)) {
             return false;
         }
         foreach (['bundle_hash', 'review_hash', 'source_row_hash'] as $field) {
@@ -99,7 +118,7 @@ final class SharedExaminationOutcome
             $creditBasis = $e['credit_basis'] === 'historical_snapshot' ? 'reviewed_shared_historical_snapshot' : $creditBasis;
         }
         $ref = $e['source_reference'] ?? [];
-        if (($ref['sheet'] ?? null) !== SharedExamWorkbookSource::MARKS_SHEET || ! is_int($ref['row'] ?? null) || $ref['row'] < 2
+        if (($ref['sheet'] ?? null) !== ($supplement ? SharedMarkSupplementSource::SHEET : SharedExamWorkbookSource::MARKS_SHEET) || ! is_int($ref['row'] ?? null) || $ref['row'] < 2
             || ! preg_match('/^[a-f0-9]{64}$/D', $ref['workbook_sha256'] ?? '')) {
             return false;
         }
@@ -154,6 +173,61 @@ final class SharedExaminationOutcome
             'examination_max' => null]; // Source maxima are not invented as 40/60, and private provenance is excluded.
     }
 
+    private static function validSupplement(array $e): bool
+    {
+        $proof = $e['secondary_supplement'] ?? [];
+        $cells = $proof['source_cells'] ?? [];
+        $c = fn ($key) => $cells[$key]['value'] ?? null;
+        $cw = ExamProjection::cents($c('J'));
+        $exam = ExamProjection::cents($c('K'));
+        $total = ExamProjection::cents($c('L'));
+        $year = CompletionData::year($c('R'));
+        $period = TranscriptStudyPeriod::fromOrdinal($c('D'));
+        if (($proof['contract'] ?? null) !== SharedMarkSupplementSource::CONTRACT
+            || ! is_array($cells) || ! SharedMarkSupplementSource::ordinary($cells) || CompletionData::hash($cells) !== ($e['source_row_hash'] ?? null)
+            || $cw === null || $exam === null || $total === null || $cw + $exam !== $total
+            || $cw !== ($e['coursework_cents'] ?? null) || $exam !== ($e['examination_cents'] ?? null) || $total !== ($e['total_cents'] ?? null)
+            || SharedMarkSupplementSource::outcome($c('M')) !== ($e['canonical_outcome'] ?? null)
+            || SharedMarkAuthority::number($c('H')) !== ($proof['student_number'] ?? null)
+            || ($proof['student_id'] ?? null) !== ($e['context']['student_id'] ?? null)
+            || ($proof['registration_id'] ?? null) !== ($e['context']['registration_id'] ?? null)
+            || ($e['target']['credit_source_sha256'] ?? null) !== ($proof['primary_source_sha256'] ?? null)
+            || ($e['target']['credit_basis'] ?? null) !== 'source_plan' || ! is_array($e['target']['plan_references'] ?? null)
+            || $e['target']['plan_references'] === []
+            || $year === null || $year.'-'.($year + 1) !== ($proof['year'] ?? null)
+            || $period === null || $period['semester_in_study_year'] !== ($proof['semester_order'] ?? null)
+            || ! is_array($proof['primary_evidence'] ?? null) || $proof['primary_evidence'] === []) {
+            return false;
+        }
+        foreach (['primary_source_sha256', 'approved_selection_hash', 'primary_authority_hash'] as $field) {
+            if (! preg_match('/^[a-f0-9]{64}$/D', $proof[$field] ?? '')) {
+                return false;
+            }
+        }
+        foreach ($proof['primary_evidence'] as $p) {
+            $primaryPeriod = TranscriptStudyPeriod::fromOrdinal($p['values']['E']['value'] ?? null);
+            if (($p['reference']['sheet'] ?? null) !== SharedExamWorkbookSource::MARKS_SHEET
+                || ($p['reference']['workbook_sha256'] ?? null) !== $proof['primary_source_sha256']
+                || ! is_int($p['reference']['row'] ?? null) || $p['reference']['row'] < 2
+                || CompletionData::hash($p['values'] ?? []) !== ($p['row_hash'] ?? null)
+                || SharedMarkAuthority::number($p['values']['I']['value'] ?? null) !== $proof['student_number']
+                || CompletionData::year($p['values']['B']['value'] ?? null) !== $year
+                || $primaryPeriod === null || $primaryPeriod['ordinal_term'] !== $period['ordinal_term']
+                || ExamProjection::cents($p['values']['R']['value'] ?? null) !== null
+                || ! SharedMarkSupplementSource::ordinary(['J' => $p['values']['K'] ?? [], 'L' => $p['values']['R'] ?? [], 'M' => $p['values']['S'] ?? []])) {
+                return false;
+            }
+        }
+        foreach ($e['target']['plan_references'] as $ref) {
+            if (($ref['sheet'] ?? null) !== SharedExamWorkbookSource::PLAN_SHEET || ($ref['workbook_sha256'] ?? null) !== $proof['primary_source_sha256']
+                || ! is_int($ref['row'] ?? null) || $ref['row'] < 2) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** A MAX cache of zero is not an observed zero when every source sitting is blank or symbolic. */
     public static function inspectExamination(array $values): array
     {
@@ -185,8 +259,13 @@ final class SharedExaminationOutcome
 
         return 'EXISTS (SELECT 1 FROM '.HistoricalExamSchema::OUTCOMES." hso WHERE hso.student_course_registration_id=$registration"
             .' AND hso.revision=(SELECT MAX(last_hso.revision) FROM '.HistoricalExamSchema::OUTCOMES." last_hso WHERE last_hso.student_course_registration_id=$registration)"
-            .' AND '.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
-            .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."'"
+            .' AND (('.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
+            .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."') OR (".$j('contract')."='".self::SUPPLEMENT_CONTRACT."'"
+            .' AND '.$j('authority')."='".SharedMarkSupplementSource::AUTHORITY."' AND ".$j('source_authority')."='".SharedMarkSupplementSource::AUTHORITY."'"
+            .' AND '.$j('secondary_supplement.contract')."='".SharedMarkSupplementSource::CONTRACT."' AND ".$j('source_reference.sheet')."='".SharedMarkSupplementSource::SHEET."'"
+            .' AND CAST('.$j('coursework_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'
+            .' AND CAST('.$j('examination_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'
+            .' AND CAST('.$j('coursework_cents').' AS DECIMAL(12,0))+CAST('.$j('examination_cents').' AS DECIMAL(12,0))=CAST('.$j('total_cents').' AS DECIMAL(12,0))))'
             .' AND '.$j('canonical_outcome')."=$status AND $status IN ('passed','failed')"
             .' AND CAST('.$j('total_cents')." AS DECIMAL(12,0))=ROUND($final*100)"
             .' AND CAST('.$j('total_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'

@@ -41,7 +41,7 @@ use Tests\Support\SyntheticApprovedExamSources;
 use Tests\Support\TranscriptReplacementFixture;
 
 /** Real canonical services and inherited grading regressions. SQLite is not lock-scheduling evidence. */
-final class SharedMarkImportTest extends HistoricalExamCompletionTest
+class SharedMarkImportTest extends HistoricalExamCompletionTest
 {
     private array $privateFiles = [];
 
@@ -98,7 +98,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         }
     }
 
-    private function path(string $suffix): string
+    protected function path(string $suffix): string
     {
         $path = sys_get_temp_dir().'/codex-shared-mark-'.Str::uuid().$suffix;
         $this->privateFiles[] = $path;
@@ -106,7 +106,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         return $path;
     }
 
-    private function prepared(array $replace = [], ?array $currentRows = null): array
+    protected function prepared(array $replace = [], ?array $currentRows = null, array $plans = []): array
     {
         $workbook = $this->path('.xlsm');
         $rows = $replace + [
@@ -119,7 +119,7 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
             }
         }
         unset($row);
-        $hash = TranscriptReplacementFixture::writeShared($workbook, $rows, false, [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']], $currentRows);
+        $hash = TranscriptReplacementFixture::writeShared($workbook, $rows, false, $plans + [2 => ['A' => 'الهندسة المعلوماتية وتقاناتها', 'C' => 'BR111', 'D' => 'برمجة (1) C++', 'G' => '3']], $currentRows);
         $bundle = app(SharedExamWorkbookSource::class)->prepare($workbook, $hash);
         $source = $this->path('-source.json');
         CompletionFiles::write($source, $bundle);
@@ -142,14 +142,14 @@ final class SharedMarkImportTest extends HistoricalExamCompletionTest
         return [$service, $actor, $bundle, $review, (string) Str::uuid(), $artifacts, $workbook];
     }
 
-    private function applyPrepared(array $p): array
+    protected function applyPrepared(array $p): array
     {
         [$s, $actor, $bundle, $r, $id, $files] = $p;
 
         return $s->apply($actor, $bundle, $r, CompletionData::hash($r), $r['expected_revision'], $id, $files);
     }
 
-    private function approvedReview(array $p, array $decisions = []): array
+    protected function approvedReview(array $p, array $decisions = []): array
     {
         $decisions += ['contract' => SharedMarkAuthorityCompiler::DECISIONS,
             'bundle_hash' => CompletionData::hash($p[2]), 'plan_is_authoritative' => true,
