@@ -19,7 +19,7 @@ function authHeaders() {
 const INITIAL = {
   student_number: '',
   first_name: '', last_name: '', father_name: '', mother_name: '',
-  national_id: '', date_of_birth: '', gender: '', nationality: '', address: '',
+  national_id: '', date_of_birth: '', place_of_birth: '', gender: '', nationality: '', address: '',
   phone_number: '', email: '', emergency_contact: '',
   academic_program_id: '', current_academic_level_id: '', student_status_id: '',
   enrollment_date: '', notes: '',
@@ -293,6 +293,9 @@ export default function AddStudentPage() {
               </Field>
               <Field label="الجنسية" id="nationality" err={errors.nationality}>
                 <input id="nationality" className={inputCls(errors.nationality)} value={form.nationality} onChange={set('nationality')} placeholder="سورية" dir="rtl" />
+              </Field>
+              <Field label="مكان الولادة" id="place_of_birth" err={errors.place_of_birth}>
+                <input id="place_of_birth" className={inputCls(errors.place_of_birth)} value={form.place_of_birth} onChange={set('place_of_birth')} maxLength={255} dir="rtl" />
               </Field>
               <Field label="العنوان" id="address" err={errors.address}>
                 <input id="address" className={inputCls(errors.address)} value={form.address} onChange={set('address')} placeholder="العنوان الكامل" dir="rtl" />

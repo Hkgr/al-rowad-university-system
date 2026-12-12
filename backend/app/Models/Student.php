@@ -16,6 +16,7 @@ class Student extends Model
 
     protected static function booted(): void
     {
+        static::saving(fn (self $student) => \App\Support\StudentBirthplace::assertWritable($student));
         static::creating(fn (self $student) => \App\Services\AcademicPlanAdmission::beforeStudentCreate($student));
         static::created(fn (self $student) => \App\Services\AcademicPlanAdmission::afterStudentCreate($student));
         static::updating(fn (self $student) => \App\Services\AcademicPlanAdmission::beforeStudentUpdate($student));
@@ -29,6 +30,7 @@ class Student extends Model
         'father_name',
         'mother_name',
         'date_of_birth',
+        'place_of_birth',
         'gender',
         'phone_number',
         'email',

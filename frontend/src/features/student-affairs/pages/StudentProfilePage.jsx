@@ -82,6 +82,7 @@ function PersonalInfoTab({ profile }) {
     { label: 'اسم الأم',           value: profile.mother_name },
     { label: 'اللقب (الكنية)',     value: profile.last_name },
     { label: 'تاريخ الميلاد',     value: fmt(profile.date_of_birth) },
+    { label: 'مكان الولادة',      value: profile.place_of_birth },
     { label: 'الجنس',              value: profile.gender === 'male' ? 'ذكر' : profile.gender === 'female' ? 'أنثى' : profile.gender },
     { label: 'رقم الهاتف',        value: profile.phone_number },
     { label: 'البريد الإلكتروني', value: profile.email },

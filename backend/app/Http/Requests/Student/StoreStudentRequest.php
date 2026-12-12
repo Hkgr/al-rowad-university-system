@@ -26,6 +26,7 @@ class StoreStudentRequest extends FormRequest
             'mother_name' => ['nullable', 'string', 'max:100'],
 
             'date_of_birth' => ['nullable', 'date'],
+            'place_of_birth' => ['nullable', 'string', 'max:255'],
             'gender' => ['nullable', 'string', 'max:20'],
 
             'phone_number' => ['nullable', 'string', 'max:30'],

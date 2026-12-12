@@ -22,7 +22,7 @@ final class StudentStatusStatementController extends Controller
         $target = StudentStatusStatementAccess::student($request->user(), $student);
         $rules = [];
         foreach (['first_name', 'last_name', 'father_name', 'mother_name', 'birth_place', 'date_of_birth', 'study_level', 'semester', 'college', 'department', 'nationality', 'passport_number', 'national_id', 'student_number', 'issue_number'] as $key) {
-            $rules[$key] = [in_array($key, ['first_name', 'last_name', 'issue_number'], true) ? 'required' : 'nullable', 'string', 'max:'.(in_array($key, ['college', 'department'], true) ? 180 : 100), 'not_regex:/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/'];
+            $rules[$key] = [in_array($key, ['first_name', 'last_name', 'issue_number'], true) ? 'required' : 'nullable', 'string', 'max:'.($key === 'birth_place' ? 255 : (in_array($key, ['college', 'department'], true) ? 180 : 100)), 'not_regex:/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/'];
         }
         $rules['issue_date'] = ['required', 'date_format:Y-m-d'];
         $fields = $request->validate($rules);

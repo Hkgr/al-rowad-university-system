@@ -57,6 +57,7 @@ class UpdateStudentRequest extends FormRequest
             'mother_name' => ['sometimes', 'nullable', 'string', 'max:100'],
 
             'date_of_birth' => ['sometimes', 'nullable', 'date'],
+            'place_of_birth' => ['sometimes', 'nullable', 'string', 'max:255'],
             'gender' => ['sometimes', 'nullable', 'string', 'max:20'],
 
             'phone_number' => ['sometimes', 'nullable', 'string', 'max:30'],

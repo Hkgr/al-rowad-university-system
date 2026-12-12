@@ -54,7 +54,7 @@ function Section({ title }) {
 
 const EMPTY = {
   student_number: '', first_name: '', last_name: '', father_name: '', mother_name: '',
-  date_of_birth: '', gender: '', address: '', phone_number: '', email: '',
+  date_of_birth: '', place_of_birth: '', gender: '', address: '', phone_number: '', email: '',
   emergency_contact: '', nationality: '', notes: '',
   academic_program_id: '', student_status_id: '',
   enrollment_date: '',
@@ -71,6 +71,7 @@ export default function EditStudentPage() {
   const [programs, setPrograms]         = useState([])
   const [statuses, setStatuses]         = useState([])
   const [studentName, setStudentName]   = useState('')
+  const [birthplaceBefore, setBirthplaceBefore] = useState('')
   const [loadedFor, setLoadedFor]       = useState(null)
   const [optionsReady, setOptionsReady] = useState(false)
   const [retry, setRetry]               = useState(0)
@@ -86,6 +87,7 @@ export default function EditStudentPage() {
         if (!active) return
         if (!student.success || Number(student.data?.student_id) !== Number(id)) throw new Error('invalid_student')
         const s = student.data
+        setBirthplaceBefore(s.place_of_birth ?? '')
         setStudentName(`${s.first_name} ${s.last_name}`)
         setForm({
           student_number:           s.student_number          ?? '',
@@ -94,6 +96,7 @@ export default function EditStudentPage() {
           father_name:              s.father_name             ?? '',
           mother_name:              s.mother_name             ?? '',
           date_of_birth:            toDateInput(s.date_of_birth),
+          place_of_birth:           s.place_of_birth ?? '',
           gender:                   s.gender                  ?? '',
           address:                  s.address                 ?? '',
           phone_number:             s.phone_number            ?? '',
@@ -138,6 +141,8 @@ export default function EditStudentPage() {
       const body = Object.fromEntries(
         Object.entries(form).filter(([, val]) => val !== '')
       )
+      delete body.place_of_birth
+      if (form.place_of_birth !== birthplaceBefore) body.place_of_birth = form.place_of_birth.trim() || null
       const res  = await fetch(`${API}/students/${id}`, {
         method: 'PUT',
         headers: authHeaders(),
@@ -265,6 +270,9 @@ export default function EditStudentPage() {
             </Field>
             <Field label="الجنسية" id="nationality" err={errors.nationality}>
               <input id="nationality" className={inputCls(errors.nationality)} value={form.nationality} onChange={set('nationality')} dir="rtl" placeholder="سورية" />
+            </Field>
+            <Field label="مكان الولادة" id="place_of_birth" err={errors.place_of_birth}>
+              <input id="place_of_birth" className={inputCls(errors.place_of_birth)} value={form.place_of_birth} onChange={set('place_of_birth')} maxLength={255} dir="rtl" />
             </Field>
             <Field label="الجنس" id="gender" err={errors.gender}>
               <select id="gender" className={inputCls(errors.gender)} value={form.gender} onChange={set('gender')} dir="rtl">
