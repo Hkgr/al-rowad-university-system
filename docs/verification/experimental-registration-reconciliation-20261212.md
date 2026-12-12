@@ -37,6 +37,8 @@ No production connection, apply, approval, deployment or merge was performed. No
 
 ## Private preview handoff
 
+**Follow-up:** the operator's r2 run encountered a false-positive SQL guard rejection. Preserve the archive/output below as historical evidence, and use [the corrected r3 launcher](experimental-preview-read-guard-20261212.md). The target manifest is byte-for-byte unchanged; no r2 write or operation UUID was created.
+
 The private `alrowad-empty-registration-review-20261212-r2.zip` is outside Git, 17,963 bytes, SHA-256:
 
 ```text

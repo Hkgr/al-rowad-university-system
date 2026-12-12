@@ -43,6 +43,8 @@ Deploy the reviewed code through the normal deployment process first; the privat
 
 Start with a **new read-only preview**. Use fresh private filenames outside the checkout; never reuse an old output path. `ACTOR` must be the existing super-admin that owns the earlier publication/import receipts. The server-specific package uses actor 1 and the previously recorded publication UUID; these are not user creation or role changes.
 
+Use the **r3** private launcher. The r2 launcher incorrectly rejected the `REPLACE()` function in the existing read-only schema introspection query. The [guard correction evidence and r3 commands](verification/experimental-preview-read-guard-20261212.md) supersede the old r2 launch instructions. Preserve the r2 archive and failed output; no source, target or review is edited. The r3 launcher embeds the tested guard and works with the already deployed PR #210 application code.
+
 ```bash
 php artisan transcript-replacement:experimental-registrations preview \
   --actor="$ACTOR" \
