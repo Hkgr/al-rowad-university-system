@@ -1,0 +1,91 @@
+{
+  "base_commit": "5e5b7ac408e63224c0ba36626e9782bff131e92a",
+  "browser_checks": {
+    "actual_pdf_downloads": 6,
+    "browser": "permitted in-app browser",
+    "browser_errors": [],
+    "clipped_table_cells": 0,
+    "desktop_viewport": {
+      "height": 1000,
+      "width": 1440
+    },
+    "downloaded_pages": 13,
+    "long_courses": 132,
+    "long_term_summaries": 18,
+    "long_unique_courses": 132,
+    "mobile_viewport": {
+      "height": 844,
+      "width": 390
+    },
+    "reported_page_overflows": 0,
+    "source": "synthetic snapshots from actual Laravel HTTP tests"
+  },
+  "checks": [
+    "changed-JavaScript ESLint",
+    "changed PHP syntax",
+    "Pint: export service and test",
+    "Composer strict validation",
+    "Composer locked platform requirements",
+    "frontend production build",
+    "git diff --check"
+  ],
+  "date": "2026-12-12",
+  "limitations": [
+    "No live Laravel/MariaDB browser integration",
+    "No production connection or data writes",
+    "No real student PDF regenerated",
+    "No full unrelated test suite",
+    "No new MariaDB concurrency check",
+    "Other default PDF template/routes preserved",
+    "Shared PDF capture engine unchanged"
+  ],
+  "node": "24.11.0",
+  "node_tests": 25,
+  "pdf_files": {
+    "historical": {
+      "a4_portrait": true,
+      "bytes": 320510,
+      "pages": 1,
+      "sha256": "85fd25c13c85a291fcf3b617b38ed329df2c8f3a8d732efbfeea6eab8cd6c07b"
+    },
+    "long": {
+      "a4_portrait": true,
+      "bytes": 4274850,
+      "pages": 8,
+      "sha256": "dfc77c0dcbdb3a351a8c956c305ac80a4ec54846e8a69cbba231ba120db79564"
+    },
+    "mobile-short": {
+      "a4_portrait": true,
+      "bytes": 371148,
+      "pages": 1,
+      "sha256": "25d9b6a68639e1a2d02336ed6a64009343a42db3b5ecb0eebfcf360e08edd556"
+    },
+    "short": {
+      "a4_portrait": true,
+      "bytes": 371154,
+      "pages": 1,
+      "sha256": "cdad085b2ff9d2a3f54419689e429625f8360203ef121672dcb816d76550d5c8"
+    },
+    "states-missing": {
+      "a4_portrait": true,
+      "bytes": 312978,
+      "pages": 1,
+      "sha256": "a1e0fd864e313610bcc687bdd52b86d6a273093c108410c63c49d78ad3a4557e"
+    },
+    "withdrawal-only": {
+      "a4_portrait": true,
+      "bytes": 299826,
+      "pages": 1,
+      "sha256": "0f2f6c49cc39dd223721388fc58280c28579906fe33b6b5ad4b0f671d43e1aba"
+    }
+  },
+  "php": "8.4.14",
+  "phpunit": {
+    "assertions": 1538,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "tests": 59
+  },
+  "vite": "8.0.16"
+}
