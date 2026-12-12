@@ -61,6 +61,14 @@ class ExamTranscriptExportTest extends TestCase
         self::assertSame(2.4, $terms[0]['cumulative_gpa']);
         self::assertSame(4, $terms[1]['term_gpa']);
         self::assertSame(3, $terms[1]['cumulative_gpa']);
+        self::assertSame(12, $terms[0]['term_grade_points']);
+        self::assertSame(12, $terms[0]['cumulative_grade_points']);
+        self::assertSame(5, $terms[0]['included_credit_hours']);
+        self::assertSame(5, $terms[0]['cumulative_included_credit_hours']);
+        self::assertSame(12, $terms[1]['term_grade_points']);
+        self::assertSame(15, $terms[1]['cumulative_grade_points']);
+        self::assertSame(3, $terms[1]['included_credit_hours']);
+        self::assertSame(5, $terms[1]['cumulative_included_credit_hours']);
         self::assertSame('المستوى الأول', $terms[0]['historical_academic_level']);
         self::assertNull($terms[1]['historical_academic_level']);
         self::assertSame(80, $terms[0]['courses'][0]['final_mark']);
@@ -76,6 +84,27 @@ class ExamTranscriptExportTest extends TestCase
         $this->evidence('short', $response->json('data'));
     }
 
+    public function test_cumulative_points_replace_a_failed_attempt_without_erasing_its_term(): void
+    {
+        DB::table('courses')->insert(['course_id' => 2, 'course_code' => 'M-102', 'course_name' => 'الرياضيات', 'credit_hours' => 2]);
+        $failed = ExamTranscriptFixture::attempt(1, 1, 1, 30, 'failed');
+        ExamTranscriptFixture::attempt(2, 1, 1, 50);
+        ExamTranscriptFixture::attempt(1, 1, 2, 98);
+        $terms = $this->getJson(self::URL)->assertOk()->json('data.exam_export.terms');
+
+        self::assertSame(0.6, $terms[0]['term_gpa']);
+        self::assertSame(3, $terms[0]['term_grade_points']);
+        self::assertSame(5, $terms[0]['included_credit_hours']);
+        self::assertSame(15, $terms[1]['cumulative_grade_points']);
+        self::assertSame(5, $terms[1]['cumulative_included_credit_hours']);
+        self::assertSame(3, $terms[1]['cumulative_gpa']);
+        self::assertSame('F', $terms[0]['courses'][0]['letter_grade']);
+        self::assertSame(30, $terms[0]['courses'][0]['final_mark']);
+        self::assertSame(98, $terms[1]['courses'][0]['final_mark']);
+        self::assertSame(3, DB::table('student_course_results')->count());
+        self::assertSame(30.0, (float) DB::table('student_course_results')->where('student_course_registration_id', $failed)->value('final_mark'));
+    }
+
     public function test_f_z_i_w_missing_identity_and_empty_gpa_remain_truthful(): void
     {
         DB::table('students')->where('student_id', 1)->update(['father_name' => null, 'mother_name' => null, 'date_of_birth' => null, 'gender' => null, 'nationality' => null]);
@@ -89,12 +118,18 @@ class ExamTranscriptExportTest extends TestCase
         self::assertSame(['F', 'Z', 'I', 'W'], array_column($courses, 'letter_grade'));
         self::assertSame([null, null, null, null], array_column($courses, 'final_mark'));
         self::assertSame([0, 0, null, null], array_column($courses, 'grade_points'));
+        self::assertSame(6, $response->json('data.exam_export.terms.0.included_credit_hours'));
+        self::assertSame(0, $response->json('data.exam_export.terms.0.term_grade_points'));
+        self::assertSame(0, $response->json('data.exam_export.terms.0.cumulative_grade_points'));
         self::assertNull($response->json('data.exam_export.identity.father_name'));
         $this->evidence('states-missing', $response->json('data'));
         DB::table('student_course_registrations')->where('student_id', 1)->where('registration_status_id', '<>', 5)->delete();
         $onlyWithdrawal = $this->getJson(self::URL)->assertOk();
         self::assertNull($onlyWithdrawal->json('data.exam_export.terms.0.term_gpa'));
         self::assertNull($onlyWithdrawal->json('data.exam_export.terms.0.cumulative_gpa'));
+        self::assertNull($onlyWithdrawal->json('data.exam_export.terms.0.term_grade_points'));
+        self::assertNull($onlyWithdrawal->json('data.exam_export.terms.0.cumulative_grade_points'));
+        self::assertSame(0, $onlyWithdrawal->json('data.exam_export.terms.0.cumulative_included_credit_hours'));
         $this->evidence('withdrawal-only', $onlyWithdrawal->json('data'));
     }
 

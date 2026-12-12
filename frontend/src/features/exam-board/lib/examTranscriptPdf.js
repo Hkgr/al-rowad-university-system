@@ -1,7 +1,7 @@
 import { escapeHtml, exportPagedHtmlToPdf, PDF_PAGE_CONFIGS } from '../../../utils/pdfExport'
 import { PdfPaginationError } from '../../../utils/pdfPagination'
 import { resultSymbol } from '../../academic-record/lib/resultSymbols'
-import { arabicMarkWords, displayNumber, EXAM_TRANSCRIPT_TEMPLATE, pairExamTerms } from './examTranscriptModel'
+import { arabicMarkWords, displayNumber, examSemesterLabel, examTermSummary, EXAM_TRANSCRIPT_TEMPLATE, pairExamTerms } from './examTranscriptModel'
 
 const GREEN = '#ccdfb5'
 const LIGHT_GREEN = '#e5efda'
@@ -23,12 +23,16 @@ const CSS = '<style>' + [
   '.exam-transcript .exam-intro{border: .65px solid #111;padding:4px;font-size:9px;line-height:1.6;text-align:right}',
   '.exam-transcript .exam-identity th{background:' + GREEN + '}',
   '.exam-transcript .exam-identity td{height:21px;font-size:9px}',
-  '.exam-transcript .exam-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6mm;align-items:start;margin-bottom:2px}',
+  '.exam-transcript .exam-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.5mm;align-items:start;margin-bottom:2px}',
   '.exam-transcript .exam-term-title th{background:' + LIGHT_GREEN + ';font-size:8px;line-height:1.5;height:21px}',
   '.exam-transcript .exam-term-columns th{background:' + LIGHT_GREEN + ';font-size:8px;line-height:1.4;padding:2px 1px}',
   '.exam-transcript .exam-course td{font-size:8px;line-height:1.45;height:12px;padding:1px 2px}',
   '.exam-transcript .exam-course .exam-course-name{text-align:right}',
   '.exam-transcript .exam-averages td{background:' + GREEN + ';font-size:8px;line-height:1.5;height:19px}',
+  '.exam-transcript .exam-summary-cell{padding:0!important}',
+  '.exam-transcript .exam-summary{border:0;font-size:7px;line-height:1.5}',
+  '.exam-transcript .exam-summary td{padding:2px 1px;height:19px}',
+  '.exam-transcript .exam-summary .exam-summary-label{background:' + GREEN + ';font-weight:700}',
   '.exam-transcript .exam-request{border:.65px solid #111;border-bottom:0;padding:4px 3px;font-size:9px;line-height:1.7;text-align:right}',
   '.exam-transcript .exam-legend th{background:' + GREEN + ';font-size:7px;padding:2px 1px}',
   '.exam-transcript .exam-legend td{font-size:7px;padding:2px 1px;line-height:1.4}',
@@ -66,21 +70,26 @@ function courseRow(course, rowId) {
     + '<td>' + text(arabicMarkWords(mark)) + '</td></tr>'
 }
 
-function termTable(term, start = 0, count = term?.courses?.length ?? 0, minimumRows = 9) {
+function termTable(term, start = 0, count = term?.courses?.length ?? 0, minimumRows = 6) {
   if (!term) return ''
   const courses = Array.isArray(term.courses) ? term.courses : []
   const final = start + count >= courses.length
-  const title = [term.historical_academic_level, term.semester?.semester_name].filter(Boolean).join(' / ')
+  const title = [term.historical_academic_level, examSemesterLabel(term.semester)].filter(Boolean).join(' / ')
   const key = String(term.academic_year?.academic_year_id) + '-' + String(term.semester?.semester_id)
   const selected = courses.slice(start, start + count)
   const blankRow = '<tr class="exam-course" aria-hidden="true">' + '<td>&nbsp;</td>'.repeat(7) + '</tr>'
+  const summary = final ? '<tr><td class="exam-summary-cell" colspan="7"><table class="exam-summary"><colgroup>'
+    + [18, 12, 26, 12, 12, 20].map(width => '<col style="width:' + width + '%">').join('') + '</colgroup><tbody>'
+    + examTermSummary(term).map(cells => '<tr>' + cells.map((cell, index) => '<td' + (index % 2 === 0 ? ' class="exam-summary-label"' : '') + '>'
+      + (index % 2 === 0 && index < 4 ? text(cell) : ltr(cell)) + '</td>').join('') + '</tr>').join('')
+    + '</tbody></table></td></tr>' : ''
   const rows = selected.map((course, index) => courseRow(course, course.registration_id ?? key + '-' + (start + index))).join('')
     + blankRow.repeat(Math.max(0, minimumRows - selected.length))
   return '<table data-exam-term="' + text(key) + '"><colgroup><col style="width:14%"><col style="width:26%"><col style="width:15%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:22%"></colgroup><thead>'
     + '<tr class="exam-term-title"><th colspan="5">' + text(title) + (start ? ' — متابعة' : '') + ' / العام الدراسي</th><th colspan="2">' + ltr(term.academic_year?.year_name) + '</th></tr>'
     + '<tr class="exam-term-columns"><th rowspan="2">رمز المقرر</th><th rowspan="2">اسم المقرر</th><th rowspan="2">الساعات<br>المعتمدة</th><th colspan="4">معلومات الدرجة</th></tr>'
     + '<tr class="exam-term-columns"><th>رقماً</th><th>نقطي</th><th>حرفي</th><th>كتابةً</th></tr></thead><tbody>' + rows + '</tbody>'
-    + '<tfoot><tr class="exam-averages">' + (final
+    + '<tfoot>' + summary + '<tr class="exam-averages">' + (final
       ? '<td colspan="2">المعدل الفصلي</td><td>' + ltr(displayNumber(term.term_gpa, 2)) + '</td><td colspan="3">المعدل التراكمي</td><td>' + ltr(displayNumber(term.cumulative_gpa, 2)) + '</td>'
       : '<td colspan="7">يتبع — المعدلات في نهاية جدول الفصل</td>') + '</tr></tfoot></table>'
 }
@@ -100,7 +109,8 @@ function ending(scale, request) {
   ]
   const gradeRows = [numeric, bands.map(band => ltr(band.letter)), bands.map(band => ltr(displayNumber(band.points, 2)))]
   const rowLabels = ['المكافئ المئوي', 'المكافئ الحرفي', 'المكافئ النقطي']
-  return '<div class="exam-request">أعطي/ت الطالب/ة هذا الكشف بموجب الطلب المقدم إلى شؤون الطلاب رقم : <span style="display:inline-block;min-width:55px">' + ltr(request.number) + '</span> / تاريخ : <span style="display:inline-block;min-width:75px">' + ltr(request.date) + '</span> م</div>'
+  return '<div style="font-size:7px;line-height:1.6;text-align:right;padding-bottom:3px">يحتسب المعدل التراكمي أفضل محاولة مؤهلة لكل مقرر، مع إبقاء المحاولات في فصولها الدراسية.</div>'
+    + '<div class="exam-request">أعطي/ت الطالب/ة هذا الكشف بموجب الطلب المقدم إلى شؤون الطلاب رقم : <span style="display:inline-block;min-width:55px">' + ltr(request.number) + '</span> / تاريخ : <span style="display:inline-block;min-width:75px">' + ltr(request.date) + '</span> م</div>'
     + '<div style="display:grid;grid-template-columns:64% 36%;direction:rtl"><table class="exam-legend"><tbody>'
     + gradeRows.map((cells, index) => '<tr><th>' + rowLabels[index] + '</th>' + cells.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('')
     + '</tbody></table><table class="exam-legend"><tbody>'

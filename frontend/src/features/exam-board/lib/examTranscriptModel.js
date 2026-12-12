@@ -29,6 +29,20 @@ export function displayNumber(value, decimals = null) {
   return decimals === null ? String(number) : number.toFixed(decimals)
 }
 
+// Every total and denominator belongs to the same official backend projection.
+// In particular, never sum displayed course rows to reconstruct a cumulative GPA.
+export function examTermSummary(term) {
+  return [
+    ['الساعات المعتمدة', displayNumber(term.included_credit_hours), 'مجموع الساعات المعتمدة', displayNumber(term.cumulative_included_credit_hours), 'GPA', displayNumber(term.term_gpa, 2)],
+    ['النقاط المكتسبة', displayNumber(term.term_grade_points, 2), 'مجموع النقاط المكتسبة', displayNumber(term.cumulative_grade_points, 2), 'CGPA', displayNumber(term.cumulative_gpa, 2)],
+  ]
+}
+
+export function examSemesterLabel(semester) {
+  return ({ 1: 'الفصل الدراسي الأول', 2: 'الفصل الدراسي الثاني', 3: 'الفصل الصيفي' })[semester?.semester_order]
+    ?? semester?.semester_name ?? ''
+}
+
 // Input order is GradeService's chronology. Never infer a historical level or
 // year from the student's current level, or from an academic-year label.
 export function pairExamTerms(terms) {

@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { arabicMarkWords, displayNumber, pairExamTerms } from '../src/features/exam-board/lib/examTranscriptModel.js'
+import { arabicMarkWords, displayNumber, examSemesterLabel, examTermSummary, pairExamTerms } from '../src/features/exam-board/lib/examTranscriptModel.js'
+
+test('known semesters have Arabic paper headings without inventing historical levels or dates', () => {
+  assert.equal(examSemesterLabel({ semester_order: 1, semester_name: 'First Semester' }), 'الفصل الدراسي الأول')
+  assert.equal(examSemesterLabel({ semester_order: 2, semester_name: 'Second Semester' }), 'الفصل الدراسي الثاني')
+  assert.equal(examSemesterLabel({ semester_order: 3 }), 'الفصل الصيفي')
+  assert.equal(examSemesterLabel({ semester_order: 7, semester_name: 'فصل خاص' }), 'فصل خاص')
+  assert.equal(examSemesterLabel(null), '')
+})
+
+test('workbook-style totals present official weighted points and denominators without client arithmetic', () => {
+  assert.deepEqual(examTermSummary({ included_credit_hours: 3, cumulative_included_credit_hours: 5, term_grade_points: 12,
+    cumulative_grade_points: 15, term_gpa: 4, cumulative_gpa: 3, courses: [{ grade_points: 999, credit_hours: 999 }] }), [
+    ['الساعات المعتمدة', '3', 'مجموع الساعات المعتمدة', '5', 'GPA', '4.00'],
+    ['النقاط المكتسبة', '12.00', 'مجموع النقاط المكتسبة', '15.00', 'CGPA', '3.00'],
+  ])
+  const zero = examTermSummary({ included_credit_hours: 3, cumulative_included_credit_hours: 3,
+    term_grade_points: 0, cumulative_grade_points: 0, term_gpa: 0, cumulative_gpa: 0 })
+  assert.equal(zero[1][1], '0.00')
+  assert.equal(zero[1][5], '0.00')
+  const missing = examTermSummary({})
+  assert.equal(missing[1][1], '')
+  assert.equal(missing[1][5], '')
+})
 
 test('Arabic marks preserve zero, decimal digits and missing values without inventing results', () => {
   assert.equal(arabicMarkWords(0), 'صفر')

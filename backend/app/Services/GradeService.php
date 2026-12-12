@@ -1229,6 +1229,9 @@ class GradeService
      * @return array{
      *     term_gpa: ?float,
      *     cumulative_gpa: ?float,
+     *     term_grade_points: ?float,
+     *     cumulative_grade_points: ?float,
+     *     cumulative_included_credit_hours: int,
      *     total_registered_hours: int,
      *     attempted_hours: int,
      *     earned_hours: int,
@@ -1272,6 +1275,9 @@ class GradeService
         return [
             'term_gpa' => $termSummary['gpa'],
             'cumulative_gpa' => $cumulative['gpa'],
+            'term_grade_points' => $termSummary['gpa'] === null ? null : $termSummary['total_grade_points'],
+            'cumulative_grade_points' => $cumulative['gpa'] === null ? null : $cumulative['total_grade_points'],
+            'cumulative_included_credit_hours' => $cumulative['included_credit_hours'],
             'total_registered_hours' => $attemptedHours,
             'attempted_hours' => $attemptedHours,
             'earned_hours' => $earnedHours,

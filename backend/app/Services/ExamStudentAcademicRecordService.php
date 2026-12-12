@@ -97,6 +97,10 @@ class ExamStudentAcademicRecordService
             $terms[] = array_merge($term, [
                 'term_gpa' => $metrics['term_gpa'] ?? null,
                 'cumulative_gpa' => $metrics['cumulative_gpa'] ?? null,
+                'term_grade_points' => $metrics['term_grade_points'] ?? null,
+                'cumulative_grade_points' => $metrics['cumulative_grade_points'] ?? null,
+                'included_credit_hours' => $metrics['included_credit_hours'] ?? null,
+                'cumulative_included_credit_hours' => $metrics['cumulative_included_credit_hours'] ?? null,
                 'historical_academic_level' => $context?->academicLevel?->level_name,
             ]);
         }
