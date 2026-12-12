@@ -35,6 +35,9 @@ final class SharedMarkPublication
                 IncompleteOutcomeGuard::assertReady();
             }
             $saved = $this->imports->status($actor, $importId);
+            if (isset($saved['supplement_source_contract'])) {
+                $this->fail('supplement_requires_separate_cumulative_publication_review');
+            }
             if ($this->imports->verify($actor, $importId)['status'] !== 'VERIFIED') {
                 $this->fail('source_import_changed');
             }

@@ -1,0 +1,96 @@
+{
+  "base_commit": "d69c89f19de6a904aac1923ab345211aa9140e80",
+  "date": "2026-12-12",
+  "isolated_mariadb": {
+    "check_count": 21,
+    "checks": [
+      "exact_28_whole_attempts_and_number_bound_identities",
+      "preview_has_no_writes_or_locking_reads",
+      "independent_catalog_writer_invalidates_waiting_review",
+      "stale_worker_creates_no_results_or_receipts",
+      "failure_after_real_history_insert_is_visible",
+      "failure_rolls_back_results_credits_receipts_and_epoch",
+      "packaged_launcher_uses_actual_read_guard_and_command_preview",
+      "operator_preview_matches_review_without_creating_uuid",
+      "operator_apply_refuses_to_replace_a_persisted_uuid",
+      "two_independent_same_uuid_workers_complete",
+      "exact_replay_returns_saved_result_without_duplicate",
+      "all_28_results_and_credit_references_present_once",
+      "previous_result_approval_and_student_identities_unchanged",
+      "cumulative_status_and_history_verify",
+      "actual_remainder_and_resolved_identities_are_readable",
+      "all_source_outcomes_eligible_for_existing_official_filter_but_no_offering_published",
+      "packaged_launcher_status_preserves_original_operation",
+      "packaged_launcher_verify_preserves_original_operation",
+      "packaged_launcher_remaining_preserves_original_operation",
+      "packaged_launcher_explicit-replay_preserves_original_operation",
+      "operator_recovery_and_exact_replay_create_no_duplicate_history"
+    ],
+    "counts": {
+      "cumulative_results": 29,
+      "new_results": 28,
+      "offerings": 21,
+      "students": 12
+    },
+    "elapsed_seconds": 225.983,
+    "limitations": [
+      "Synthetic installed lifecycle/evidence/catalog protections; not a university SQL import.",
+      "No live university state or production connection. Publication remains a separate explicit review."
+    ],
+    "php_peak_bytes": 39845888,
+    "php_version": "8.4.14",
+    "server_version": "10.11.18-MariaDB",
+    "synthetic_only": true
+  },
+  "limitations": [
+    "No production connection, preview, apply, deployment or offering approval by the agent.",
+    "The MariaDB fixture has one inherited result plus 28 new synthetic results; this is not a full real-import scale benchmark.",
+    "Current university remainder and current revision require a fresh authorized server preview/read.",
+    "No frontend, live browser, PDF or real-data write acceptance claimed."
+  ],
+  "phpunit": {
+    "affected": {
+      "assertions": 1774,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 87
+    },
+    "focused_subset": {
+      "assertions": 509,
+      "tests": 9
+    },
+    "transcript_contracts": {
+      "assertions": 606,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 8
+    }
+  },
+  "private_source_preparation": {
+    "database_connections": 0,
+    "elapsed_seconds": 18.311,
+    "formula_recalculation": false,
+    "identity_check_registrations": 83,
+    "offerings": 21,
+    "php_peak_bytes": 400556032,
+    "resolved_identity_checks": 27,
+    "selected_attempts": 28,
+    "source_semantic_hash": "2d80b12ee10b301d4ab4c289b1fcb1cf3285e580c6680e2191e7add19b65205d",
+    "students": 12,
+    "workbook_macros_executed": false
+  },
+  "runtime": {
+    "mariadb": "10.11.18-MariaDB",
+    "php": "8.4.14"
+  },
+  "static_checks": [
+    "PHP syntax: 11 changed PHP files",
+    "Laravel Pint: 11 changed PHP files",
+    "composer validate --strict --no-check-publish",
+    "composer check-platform-reqs --lock",
+    "bash -n: operator launcher",
+    "git diff --check"
+  ]
+}

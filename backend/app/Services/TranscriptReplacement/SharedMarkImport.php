@@ -354,6 +354,18 @@ final class SharedMarkImport
         return $proposal;
     }
 
+    /** Internal shared writer; supplemental callers must hold the catalog transaction and revalidate their immutable live review. */
+    public function recordSupplement(User $actor, string $bundleHash, string $sourceHash, array $intent, string $operation, string $reviewHash, string $now): array
+    {
+        $this->reset->authorize($actor);
+        if (DB::transactionLevel() < 1 || ($intent['secondary_supplement']['contract'] ?? null) !== SharedMarkSupplementSource::CONTRACT
+            || ($intent['context']['registration_id'] ?? null) === null) {
+            $this->fail('supplement_transaction_required');
+        }
+
+        return $this->record($actor, $bundleHash, $sourceHash, $intent, $operation, $reviewHash, $now);
+    }
+
     private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now): array
     {
         $c = $a['context'];
@@ -426,7 +438,7 @@ final class SharedMarkImport
             'before_values' => CompletionData::json($before), 'after_values' => CompletionData::json($after), 'created_at' => $now], 'historical_outcome_id');
         $this->receipts->put($actor, 'exam_correction', $request, ['digest' => $digest, 'before' => $before, 'after' => $after,
             'result' => ['work_item_id' => $work, 'historical_outcome_id' => $outcome, 'status' => 'ADOPTED', 'replayed' => false],
-            'source_authority' => SharedExaminationOutcome::AUTHORITY, 'review_hash' => $reviewHash]);
+            'source_authority' => $sourceEvidence['authority'], 'review_hash' => $reviewHash]);
 
         return ['registration_id' => (int) $r->getKey(), 'result_id' => (int) $resultId, 'work_item_id' => $work,
             'created_registration' => $created, 'source_reference' => $a['source_reference']];
