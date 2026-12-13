@@ -8,6 +8,8 @@ class ExceptionalOpeningException extends Exception
 {
     public const NOT_REQUIRED = 'exceptional_opening_not_required';
 
+    public const ADMINISTRATIVE_REVIEW_RETIRED = 'exceptional_opening_administrative_review_retired';
+
     public const REQUEST_STALE = 'exceptional_opening_request_stale';
 
     public const NORMAL_OPENING_AVAILABLE = 'normal_opening_available';
@@ -126,6 +128,13 @@ class ExceptionalOpeningException extends Exception
         $message = 'ليست لديك صلاحية المراجعة العلمية للفتح الاستثنائي.';
 
         return new self($message, ['exceptional_opening' => [$message]], 403, self::SCIENTIFIC_REVIEW_FORBIDDEN);
+    }
+
+    public static function administrativeReviewRetired(): self
+    {
+        $message = 'لم يعد الفتح الاستثنائي يحتاج موافقة النائب الإداري؛ يكفي اعتماد النائب العلمي.';
+
+        return new self($message, ['exceptional_opening' => [$message]], 409, self::ADMINISTRATIVE_REVIEW_RETIRED);
     }
 
     public static function administrativeReviewForbidden(): self

@@ -44,6 +44,9 @@ final class ExceptionalOpeningWorkflow
 
     public const EVENT_ADMINISTRATIVE_RETURNED = 'administrative_returned';
 
+    /** A legacy request re-evaluated after the administrative approval was retired. */
+    public const EVENT_ADMINISTRATIVE_REVIEW_RETIRED = 'administrative_review_retired';
+
     public const EVENT_SUPERSEDED = 'superseded';
 
     public const EVENT_MATERIALIZED = 'materialized';

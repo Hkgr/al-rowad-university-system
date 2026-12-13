@@ -112,7 +112,6 @@ class CourseOfferingOpeningService
         CourseOffering $lockedOffering,
         CourseOfferingExceptionRequest $lockedRequest,
         CourseOfferingExceptionReview $scientificReview,
-        CourseOfferingExceptionReview $administrativeReview,
     ): CourseOffering {
         if (DB::transactionLevel() < 1) {
             throw ExceptionalOpeningException::transactionRequired();
@@ -136,16 +135,12 @@ class CourseOfferingOpeningService
         }
 
         $version = (int) $lockedRequest->submission_version;
+        // The scientific VP's approval is the only proof required; the
+        // administrative review was retired.
         $this->assertCurrentApprovedReview(
             $scientificReview,
             $lockedRequest,
             ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC,
-            $version
-        );
-        $this->assertCurrentApprovedReview(
-            $administrativeReview,
-            $lockedRequest,
-            ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE,
             $version
         );
 

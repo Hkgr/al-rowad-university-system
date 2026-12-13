@@ -51,7 +51,7 @@ function parallelReviewTasks(office) {
     {
       id: 'exceptional-openings',
       title: 'مراجعة طلبات الفتح الاستثنائي',
-      summary: 'يُفتح الطرح استثنائيًا فقط بعد موافقة النائبين. عند إعادة الإرسال يراجع الاثنان الطلب من جديد.',
+      summary: 'يُفتح الطرح استثنائيًا بموافقة النائب العلمي وحده، ولا يحتاج موافقة النائب الإداري. عند إعادة الإرسال يراجعه النائب العلمي من جديد.',
       access: exceptionAccess(office),
       link: { to: `${base}/exceptional-openings` },
       steps: [

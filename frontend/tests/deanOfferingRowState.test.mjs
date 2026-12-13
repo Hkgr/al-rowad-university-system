@@ -63,7 +63,8 @@ test('returned, submitted, exceptional and undefined-component rows say why', ()
 
   const exception = offeringRowState(row('mandatory', closed({ exceptional_opening_request: { status: 'submitted' } })), 'first')
   assert.equal(exception.key, 'exception-review')
-  assert.match(exception.hint, /النائب الإداري/)
+  assert.match(exception.hint, /النائب العلمي/)
+  assert.doesNotMatch(`${exception.label} ${exception.hint}`, /الإداري|النائبين/, 'exceptional opening needs the scientific VP only')
 
   const undefinedComponents = offeringRowState(row('mandatory', closed({ instructor_coverage: { components_defined: false } })), 'first')
   assert.equal(undefinedComponents.action, null)

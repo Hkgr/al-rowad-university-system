@@ -37,9 +37,8 @@ export default function ExceptionalOpeningDetail({ office }) {
   const navigate = useNavigate()
   const authority = office === 'administrative' ? 'administrative' : 'scientific'
   const basePath = office === 'administrative' ? '/vp/administrative' : '/vp/scientific'
-  const canDecide = authority === 'administrative'
-    ? hasPermission(PERMISSIONS.exceptionalOpenReviewAdministrative)
-    : hasPermission(PERMISSIONS.exceptionalOpenReviewScientific)
+  // The administrative review was retired: only the scientific VP decides.
+  const canDecide = authority === 'scientific' && hasPermission(PERMISSIONS.exceptionalOpenReviewScientific)
   const [row, setRow] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -201,7 +200,9 @@ export default function ExceptionalOpeningDetail({ office }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <ReviewCard title="موافقة النائب العلمي" review={row.scientific_review} />
-            <ReviewCard title="موافقة النائب الإداري" review={row.administrative_review} />
+            {row.administrative_review ? (
+              <ReviewCard title="موافقة النائب الإداري (سابقة — لم تعد مطلوبة)" review={row.administrative_review} />
+            ) : null}
           </div>
 
           {canAct && (

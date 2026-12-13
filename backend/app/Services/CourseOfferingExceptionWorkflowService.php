@@ -97,18 +97,80 @@ class CourseOfferingExceptionWorkflowService
         return $this->decide($user, $request, ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC, ExceptionalOpeningWorkflow::REVIEW_RETURNED, $reason);
     }
 
+    /** Retired: exceptional opening needs the scientific VP's approval only. */
     public function approveAdministrative(User $user, CourseOfferingExceptionRequest $request): CourseOfferingExceptionRequest
     {
         $this->assertAdministrativeReviewer($user);
 
-        return $this->decide($user, $request, ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE, ExceptionalOpeningWorkflow::REVIEW_APPROVED, null);
+        throw ExceptionalOpeningException::administrativeReviewRetired();
     }
 
+    /** Retired: exceptional opening needs the scientific VP's approval only. */
     public function returnAdministrative(User $user, CourseOfferingExceptionRequest $request, string $reason): CourseOfferingExceptionRequest
     {
         $this->assertAdministrativeReviewer($user);
 
-        return $this->decide($user, $request, ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE, ExceptionalOpeningWorkflow::REVIEW_RETURNED, $reason);
+        throw ExceptionalOpeningException::administrativeReviewRetired();
+    }
+
+    /**
+     * One-time catch-up for requests created before the administrative review
+     * was retired: re-evaluates a current request on its scientific review
+     * alone (approval opens the course; otherwise it goes back to the
+     * scientific VP or stays returned). Without $apply nothing is written.
+     *
+     * @return string one of: approved, submitted, returned, unchanged, skipped:<reason>
+     *                (prefixed with "would_" when not applying)
+     */
+    public function reconcileWithoutAdministrativeReview(int $requestId, User $fallbackActor, bool $apply): string
+    {
+        $offeringId = (int) CourseOfferingExceptionRequest::query()->whereKey($requestId)->value('course_offering_id');
+        if ($offeringId < 1) {
+            return 'skipped:not_found';
+        }
+
+        return DB::transaction(function () use ($offeringId, $requestId, $fallbackActor, $apply): string {
+            // Canonical lock order: offering, then request, then reviews.
+            $locked = CourseOffering::query()->whereKey($offeringId)->lockForUpdate()->firstOrFail();
+            $current = $this->lockRequestById($requestId);
+            if ($current->status === ExceptionalOpeningWorkflow::STATUS_SUPERSEDED || ! $current->isCurrent() || $current->isMaterialized()) {
+                return 'skipped:not_current';
+            }
+
+            $scientific = $this->lockCurrentReview($current, ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC);
+            if ($scientific === null) {
+                return 'skipped:no_scientific_review';
+            }
+
+            $target = match ((string) $scientific->status) {
+                ExceptionalOpeningWorkflow::REVIEW_APPROVED => ExceptionalOpeningWorkflow::STATUS_APPROVED,
+                ExceptionalOpeningWorkflow::REVIEW_RETURNED => ExceptionalOpeningWorkflow::STATUS_RETURNED,
+                default => ExceptionalOpeningWorkflow::STATUS_SUBMITTED,
+            };
+            // An approved-but-unopened request still needs the opening attempt.
+            if ((string) $current->status === $target && $target !== ExceptionalOpeningWorkflow::STATUS_APPROVED) {
+                return 'unchanged';
+            }
+            if (! $apply) {
+                return 'would_'.$target;
+            }
+
+            $this->recordEvent($current, ExceptionalOpeningWorkflow::EVENT_ADMINISTRATIVE_REVIEW_RETIRED, $fallbackActor, 'Administrative approval is no longer required; re-evaluated on the scientific review.');
+            if ($target === ExceptionalOpeningWorkflow::STATUS_APPROVED) {
+                $actor = $scientific->reviewed_by_user_id !== null
+                    ? (User::query()->find($scientific->reviewed_by_user_id) ?? $fallbackActor)
+                    : $fallbackActor;
+                $outcome = $this->attemptMaterialize($actor, $locked, $current, $scientific);
+
+                return ($outcome['error'] ?? null) === null ? 'approved' : 'skipped:'.$outcome['error'];
+            }
+
+            $current->status = $target;
+            $current->approved_at = null;
+            $current->save();
+
+            return $target;
+        });
     }
 
     public function deanRequestsQuery(User $user)
@@ -248,10 +310,11 @@ class CourseOfferingExceptionWorkflowService
                 throw ExceptionalOpeningException::superseded();
             }
 
+            // Only the scientific review decides. A legacy administrative review
+            // (from before it was retired) is history and is ignored.
             $scientific = $this->lockCurrentReview($current, ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC);
-            $administrative = $this->lockCurrentReview($current, ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE);
-            $own = $authority === ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC ? $scientific : $administrative;
-            if ($own === null || $scientific === null || $administrative === null) {
+            $own = $scientific;
+            if ($own === null) {
                 throw ExceptionalOpeningException::notCurrent();
             }
 
@@ -266,7 +329,7 @@ class CourseOfferingExceptionWorkflowService
 
             if ($current->status === ExceptionalOpeningWorkflow::STATUS_APPROVED && $own->status === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
                 if ($decision === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
-                    return $this->attemptMaterialize($user, $locked, $current, $scientific, $administrative);
+                    return $this->attemptMaterialize($user, $locked, $current, $scientific);
                 }
 
                 throw ExceptionalOpeningException::reviewLocked();
@@ -274,7 +337,7 @@ class CourseOfferingExceptionWorkflowService
 
             if ($own->status === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
                 if ($decision === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
-                    return $this->attemptMaterialize($user, $locked, $current, $scientific, $administrative);
+                    return $this->attemptMaterialize($user, $locked, $current, $scientific);
                 }
 
                 throw ExceptionalOpeningException::reviewLocked();
@@ -330,10 +393,8 @@ class CourseOfferingExceptionWorkflowService
             }
 
             $scientific->refresh();
-            $administrative->refresh();
 
-            if ($scientific->status === ExceptionalOpeningWorkflow::REVIEW_RETURNED
-                || $administrative->status === ExceptionalOpeningWorkflow::REVIEW_RETURNED) {
+            if ($scientific->status === ExceptionalOpeningWorkflow::REVIEW_RETURNED) {
                 $current->status = ExceptionalOpeningWorkflow::STATUS_RETURNED;
                 $current->approved_at = null;
                 $current->save();
@@ -341,9 +402,8 @@ class CourseOfferingExceptionWorkflowService
                 return $this->created($this->loadRequest((int) $current->course_offering_exception_request_id));
             }
 
-            if ($scientific->status === ExceptionalOpeningWorkflow::REVIEW_APPROVED
-                && $administrative->status === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
-                return $this->attemptMaterialize($user, $locked, $current, $scientific, $administrative);
+            if ($scientific->status === ExceptionalOpeningWorkflow::REVIEW_APPROVED) {
+                return $this->attemptMaterialize($user, $locked, $current, $scientific);
             }
 
             $current->status = ExceptionalOpeningWorkflow::STATUS_SUBMITTED;
@@ -359,7 +419,6 @@ class CourseOfferingExceptionWorkflowService
         CourseOffering $locked,
         CourseOfferingExceptionRequest $current,
         CourseOfferingExceptionReview $scientific,
-        CourseOfferingExceptionReview $administrative,
     ): array {
         if ($current->isMaterialized()) {
             return $this->created($this->loadRequest((int) $current->course_offering_exception_request_id));
@@ -420,7 +479,7 @@ class CourseOfferingExceptionWorkflowService
         $current->approved_at = $current->approved_at ?? now();
         $current->save();
 
-        $this->opening->openFromApprovedException($locked, $current, $scientific, $administrative);
+        $this->opening->openFromApprovedException($locked, $current, $scientific);
         $this->recordEvent($current, ExceptionalOpeningWorkflow::EVENT_MATERIALIZED, $user, null);
 
         return $this->created($this->loadRequest((int) $current->course_offering_exception_request_id));
@@ -487,19 +546,19 @@ class CourseOfferingExceptionWorkflowService
         $this->invalidation->markSuperseded($current, $user, $reasonCode, $eventType);
     }
 
+    /**
+     * Only the scientific VP reviews an exceptional opening. The administrative
+     * review was retired; older requests keep their administrative review rows
+     * as history, which no longer affect the outcome.
+     */
     private function createPendingReviews(CourseOfferingExceptionRequest $request, int $version): void
     {
-        foreach ([
-            ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC,
-            ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE,
-        ] as $authority) {
-            CourseOfferingExceptionReview::query()->create([
-                'course_offering_exception_request_id' => $request->course_offering_exception_request_id,
-                'submission_version' => $version,
-                'review_authority' => $authority,
-                'status' => ExceptionalOpeningWorkflow::REVIEW_PENDING,
-            ]);
-        }
+        CourseOfferingExceptionReview::query()->create([
+            'course_offering_exception_request_id' => $request->course_offering_exception_request_id,
+            'submission_version' => $version,
+            'review_authority' => ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC,
+            'status' => ExceptionalOpeningWorkflow::REVIEW_PENDING,
+        ]);
     }
 
     private function recordEvent(

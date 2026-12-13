@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Exceptions\CourseOfferingContextException;
+use App\Exceptions\ExceptionalOpeningException;
 use App\Exceptions\OfferingInstructorCoverageException;
 use App\Exceptions\SemesterOfferingGovernanceException;
 use App\Models\CourseOffering;
@@ -340,23 +341,9 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
     }
 
     #[Test]
-    public function exceptional_opening_remains_a_separate_approved_dual_vp_path(): void
+    public function exceptional_opening_remains_a_separate_path_approved_by_the_scientific_vp_alone(): void
     {
-        DB::table('course_offering_exception_requests')->insert([
-            'course_offering_exception_request_id' => 1, 'course_offering_id' => 1,
-            'requested_by_user_id' => 1, 'reason' => 'استثناء معتمد', 'status' => 'submitted',
-            'submission_version' => 1, 'current_slot' => 1, 'snapshot_course_id' => 1,
-            'snapshot_academic_program_id' => 1, 'snapshot_academic_year_id' => 1,
-            'snapshot_semester_id' => 1,
-        ]);
-        foreach ([ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC, ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE] as $index => $authority) {
-            DB::table('course_offering_exception_reviews')->insert([
-                'course_offering_exception_review_id' => $index + 1,
-                'course_offering_exception_request_id' => 1, 'submission_version' => 1,
-                'review_authority' => $authority, 'status' => ExceptionalOpeningWorkflow::REVIEW_APPROVED,
-                'reviewed_by_user_id' => 2, 'reviewed_at' => now(),
-            ]);
-        }
+        $this->seedExceptionRequestWithScientificReview(ExceptionalOpeningWorkflow::REVIEW_APPROVED);
 
         $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
         $coverage->shouldNotReceive('assertCompleteForNormalOpening');
@@ -365,12 +352,55 @@ class SemesterOfferingGovernancePhase1BehaviorTest extends TestCase
                 CourseOffering::query()->findOrFail(1),
                 CourseOfferingExceptionRequest::query()->findOrFail(1),
                 CourseOfferingExceptionReview::query()->findOrFail(1),
-                CourseOfferingExceptionReview::query()->findOrFail(2),
             );
         });
 
         self::assertSame('open', CourseOffering::query()->findOrFail(1)->status);
         self::assertNotNull(CourseOfferingExceptionRequest::query()->findOrFail(1)->materialized_at);
+        self::assertSame(
+            0,
+            DB::table('course_offering_exception_reviews')->where('review_authority', ExceptionalOpeningWorkflow::AUTHORITY_ADMINISTRATIVE)->count(),
+            'no administrative review is needed or created'
+        );
+    }
+
+    #[Test]
+    public function exceptional_opening_without_an_approved_scientific_review_cannot_open(): void
+    {
+        $this->seedExceptionRequestWithScientificReview(ExceptionalOpeningWorkflow::REVIEW_PENDING);
+
+        $coverage = Mockery::mock(CourseOfferingInstructorCoverageService::class);
+        try {
+            DB::transaction(function () use ($coverage): void {
+                $this->opening($coverage)->openFromApprovedException(
+                    CourseOffering::query()->findOrFail(1),
+                    CourseOfferingExceptionRequest::query()->findOrFail(1),
+                    CourseOfferingExceptionReview::query()->findOrFail(1),
+                );
+            });
+            self::fail('A pending scientific review must not open the offering.');
+        } catch (ExceptionalOpeningException) {
+            self::assertSame('closed', CourseOffering::query()->findOrFail(1)->status);
+            self::assertNull(CourseOfferingExceptionRequest::query()->findOrFail(1)->materialized_at);
+        }
+    }
+
+    private function seedExceptionRequestWithScientificReview(string $status): void
+    {
+        DB::table('course_offering_exception_requests')->insert([
+            'course_offering_exception_request_id' => 1, 'course_offering_id' => 1,
+            'requested_by_user_id' => 1, 'reason' => 'استثناء معتمد', 'status' => 'submitted',
+            'submission_version' => 1, 'current_slot' => 1, 'snapshot_course_id' => 1,
+            'snapshot_academic_program_id' => 1, 'snapshot_academic_year_id' => 1,
+            'snapshot_semester_id' => 1,
+        ]);
+        DB::table('course_offering_exception_reviews')->insert([
+            'course_offering_exception_review_id' => 1,
+            'course_offering_exception_request_id' => 1, 'submission_version' => 1,
+            'review_authority' => ExceptionalOpeningWorkflow::AUTHORITY_SCIENTIFIC, 'status' => $status,
+            'reviewed_by_user_id' => $status === ExceptionalOpeningWorkflow::REVIEW_APPROVED ? 2 : null,
+            'reviewed_at' => $status === ExceptionalOpeningWorkflow::REVIEW_APPROVED ? now() : null,
+        ]);
     }
 
     private function service(?CourseOfferingInstructorCoverageService $coverage = null, bool $actualOpening = false): SemesterOfferingGovernanceService
