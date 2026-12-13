@@ -163,6 +163,32 @@ final class TimetableScheduleTest extends TestCase
         self::assertSame(0, DB::table('course_offering_schedule_slots')->count());
     }
 
+    public function test_every_signed_in_account_can_view_the_room_map(): void
+    {
+        $this->getJson(self::API.'/room-map')->assertUnauthorized();
+
+        $this->actingAsUser(self::DIRECTOR);
+        $this->savePeriods();
+        $this->postJson(self::API.'/entries', $this->lecture())->assertCreated();
+
+        $this->actingAsUser(self::DEAN);
+        $map = $this->getJson(self::API.'/room-map')->assertOk()
+            ->assertJsonPath('data.term.label', 'الأول 2025-2026')
+            ->assertJsonPath('data.lectures.0.room_id', 1)
+            ->assertJsonPath('data.lectures.0.course_code', 'ACC101')
+            ->assertJsonPath('data.lectures.0.teacher_name', 'T TeacherA')
+            ->assertJsonPath('data.lectures.0.level', 1)
+            ->json('data');
+        self::assertNotEmpty($map['lectures'][0]['college_name']);
+        self::assertNotEmpty($map['lectures'][0]['department_name']);
+        // Unused rooms are not on the map, and nothing about students is sent.
+        self::assertSame([1, 2, 3, 4], collect($map['buildings'][0]['rooms'])->pluck('room_id')->sort()->values()->all());
+        self::assertStringNotContainsString('student', json_encode($map));
+
+        $this->getJson(self::API.'/room-map?academic_year_id=2&semester_id=1')->assertOk()
+            ->assertJsonPath('data.term', null)->assertJsonPath('data.lectures', []);
+    }
+
     private function savePeriods(string $firstStart = '09:00'): void
     {
         $this->putJson(self::API.'/periods', ['periods' => [

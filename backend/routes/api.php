@@ -662,6 +662,8 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
     Route::apiResource('employee-unit-assignments', EmployeeUnitAssignmentController::class);
     Route::get('faculty-members/me', [FacultyMemberController::class, 'me']);
     Route::apiResource('faculty-members', FacultyMemberController::class);
+    // Read-only room map: every signed-in account (ministry accounts stay confined).
+    Route::get('timetable/room-map', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'roomMap']);
     // Weekly timetables: buildings and rooms (مدير الشؤون الإدارية).
     Route::middleware(\App\Http\Middleware\RequirePermission::class.':'.\App\Support\Timetable::PERMISSION_MANAGE)->group(function (): void {
         Route::get('timetable/rooms', [\App\Http\Controllers\Api\TimetableRoomController::class, 'index']);

@@ -59,6 +59,34 @@ class TimetableScheduleController extends Controller
         ]);
     }
 
+    /**
+     * The read-only room map, open to every signed-in account. Without a term,
+     * the first of scheduledTerms() is shown.
+     */
+    public function roomMap(Request $request): JsonResponse
+    {
+        if (! Timetable::scheduleSchemaReady()) {
+            return $this->ok(['ready' => false, 'terms' => [], 'term' => null, 'periods' => [], 'days' => Timetable::UNIVERSITY_DAYS, 'buildings' => [], 'lectures' => []]);
+        }
+        $data = $request->validate([
+            'academic_year_id' => ['required_with:semester_id', 'integer'],
+            'semester_id' => ['required_with:academic_year_id', 'integer'],
+        ]);
+
+        $terms = $this->schedule->scheduledTerms();
+        $term = isset($data['academic_year_id'])
+            ? collect($terms)->first(fn (array $item): bool => $item['academic_year_id'] === (int) $data['academic_year_id'] && $item['semester_id'] === (int) $data['semester_id'])
+            : ($terms[0] ?? null);
+
+        return $this->ok([
+            'ready' => true,
+            'terms' => $terms,
+            'term' => $term,
+            'periods' => $this->schedule->periods(),
+            'days' => Timetable::UNIVERSITY_DAYS,
+        ] + $this->schedule->roomMap($term['academic_year_id'] ?? null, $term['semester_id'] ?? null));
+    }
+
     public function week(Request $request): JsonResponse
     {
         $this->assertReady();

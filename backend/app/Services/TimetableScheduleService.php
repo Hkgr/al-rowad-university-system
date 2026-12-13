@@ -8,6 +8,7 @@ use App\Models\CourseOfferingScheduleSlot;
 use App\Models\FacultyMember;
 use App\Models\ProgramCourse;
 use App\Models\TimetableEntry;
+use App\Models\UniversityBuilding;
 use App\Models\UniversityRoom;
 use App\Models\User;
 use App\Support\Timetable;
@@ -308,6 +309,91 @@ class TimetableScheduleService
                     'created_by_user_id' => $actor->user_id,
                 ]);
             });
+    }
+
+    /**
+     * Terms that have lectures, the current academic year first and then the
+     * later semester first.
+     *
+     * @return list<array{academic_year_id: int, semester_id: int, label: string, is_current_year: bool}>
+     */
+    public function scheduledTerms(): array
+    {
+        return DB::table('timetable_entries as e')
+            ->join('course_offerings as o', 'o.course_offering_id', '=', 'e.course_offering_id')
+            ->join('academic_years as y', 'y.academic_year_id', '=', 'o.academic_year_id')
+            ->join('semesters as s', 's.semester_id', '=', 'o.semester_id')
+            ->select('o.academic_year_id', 'o.semester_id', 'y.year_name', 'y.is_current', 'y.start_date', 's.semester_name', 's.semester_order')
+            ->distinct()
+            ->orderByDesc('y.is_current')->orderByDesc('y.start_date')->orderByDesc('s.semester_order')
+            ->get()
+            ->map(fn ($term): array => [
+                'academic_year_id' => (int) $term->academic_year_id,
+                'semester_id' => (int) $term->semester_id,
+                'label' => $term->semester_name.' '.$term->year_name,
+                'is_current_year' => (bool) $term->is_current,
+            ])->all();
+    }
+
+    /**
+     * What every room holds during a term, for anyone signed in. Courses,
+     * colleges and teachers only: nothing about students.
+     *
+     * @return array{buildings: list<array<string, mixed>>, lectures: list<array<string, mixed>>}
+     */
+    public function roomMap(?int $academicYearId, ?int $semesterId): array
+    {
+        $buildings = UniversityBuilding::query()->where('is_active', true)->with('rooms')->orderBy('building_id')->get()
+            ->map(fn (UniversityBuilding $building): array => [
+                'building_id' => (int) $building->building_id,
+                'building_name' => $building->building_name,
+                'rooms' => $building->rooms->where('status', '<>', 'inactive')
+                    ->sortBy(fn (UniversityRoom $room): string => sprintf('%s-%05d', $room->room_type, $room->room_number))
+                    ->values()
+                    ->map(fn (UniversityRoom $room): array => [
+                        'room_id' => (int) $room->room_id,
+                        'label' => trim((self::TYPE_LABELS[$room->room_type] ?? $room->room_type).' '.$room->room_number),
+                        'room_name' => $room->room_name,
+                        'floor_number' => $room->floor_number,
+                        'available_days' => $room->availableDayList(),
+                        'status' => $room->status,
+                    ])->all(),
+            ])->all();
+
+        if ($academicYearId === null || $semesterId === null) {
+            return ['buildings' => $buildings, 'lectures' => []];
+        }
+
+        $entries = TimetableEntry::query()
+            ->whereHas('courseOffering', fn (Builder $q) => $q->where('academic_year_id', $academicYearId)->where('semester_id', $semesterId))
+            ->with(['courseOffering.course', 'courseOffering.academicProgram.department.college', 'courseOffering.department.college', 'facultyMember.employee'])
+            ->orderBy('day_of_week')->orderBy('period_number')->orderBy('timetable_entry_id')
+            ->get();
+        $levels = $this->levelOrders($entries->pluck('courseOffering')->filter()->unique('course_offering_id')->values());
+
+        return [
+            'buildings' => $buildings,
+            'lectures' => $entries->map(function (TimetableEntry $entry) use ($levels): array {
+                $offering = $entry->courseOffering;
+                $department = $offering?->academicProgram?->department ?? $offering?->department;
+                $employee = $entry->facultyMember?->employee;
+
+                return [
+                    'timetable_entry_id' => (int) $entry->timetable_entry_id,
+                    'room_id' => $entry->room_id,
+                    'day_of_week' => $entry->day_of_week,
+                    'period_number' => $entry->period_number,
+                    'course_code' => $offering?->course?->course_code,
+                    'course_name' => $offering?->course?->course_name,
+                    'college_name' => $department?->college?->college_name,
+                    'department_name' => $department?->department_name,
+                    'level' => $levels[(int) $entry->course_offering_id] ?? null,
+                    'component_type' => $entry->component_type,
+                    'group_label' => $entry->group_label,
+                    'teacher_name' => $employee ? trim($employee->first_name.' '.$employee->last_name) : null,
+                ];
+            })->all(),
+        ];
     }
 
     private function termOfferings(int $academicYearId, int $semesterId): Builder

@@ -51,6 +51,8 @@ import academicStructureNav  from '../features/academic-structure/nav'
 import timetableNav from '../features/timetable/nav'
 import RoomsPage from '../features/timetable/pages/RoomsPage'
 import SchedulePage from '../features/timetable/pages/SchedulePage'
+import RoomMapPage from '../features/timetable/pages/RoomMapPage'
+import RoomMapLayout from '../features/timetable/RoomMapLayout'
 import AcademicStructureHome from '../features/academic-structure/pages/AcademicStructureHome'
 import CollegesPage          from '../features/academic-structure/pages/CollegesPage'
 import DepartmentsPage       from '../features/academic-structure/pages/DepartmentsPage'
@@ -318,6 +320,11 @@ const router = createBrowserRouter(createRoutesFromElements(
         {/* ── دليل هيئة الامتحانات / القبول والتسجيل / الإدخال اليدوي: union of the groups rendering examBoardNav ── */}
         <Route element={<ProtectedRoute {...GUIDE_ACCESS.examBoard}><GuideLayout nav={examBoardNav} guideId="examBoard" /></ProtectedRoute>}>
           <Route path="/exam-board/guide" element={<UserGuidePage guideId="examBoard" />} />
+        </Route>
+
+        {/* ── مخطط القاعات: لكل مستخدم مسجل، للاطلاع فقط ── */}
+        <Route element={<ProtectedRoute><RoomMapLayout /></ProtectedRoute>}>
+          <Route path="/room-map" element={<RoomMapPage />} />
         </Route>
 
         {/* ── جداول الدوام: مدير الشؤون الإدارية ── */}

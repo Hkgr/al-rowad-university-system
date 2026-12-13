@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { FaChevronRight } from 'react-icons/fa'
-import { canAccess, clearIdentity, isSuperAdmin } from '../../features/auth/auth'
+import { ROLES, canAccess, clearIdentity, hasRole, isSuperAdmin } from '../../features/auth/auth'
 import { adminPortalNav } from '../../features/auth/adminPortalNav'
+import { roomMapNav } from '../../features/timetable/roomMapNav'
 import DashboardHeader from './DashboardHeader'
 import DashboardFooter from './DashboardFooter'
 
@@ -21,7 +22,9 @@ export default function DashboardLayout({ nav = [], appTitle = 'جامعة ال�
   const user      = JSON.parse(localStorage.getItem('user') || '{}')
 
   // Auto-derive page title from nav items based on current URL
-  const authorizedNav = (isSuperAdmin(user) ? [...nav, adminPortalNav] : nav)
+  // Every signed-in account gets the room map; ministry accounts are confined to their own portal.
+  const shared = hasRole(ROLES.ministryObserver, user) ? nav : [...nav, roomMapNav]
+  const authorizedNav = (isSuperAdmin(user) ? [...shared, adminPortalNav] : shared)
     .map(section => ({ ...section, items: section.items.filter(item => canAccess(item)) }))
     .filter(section => section.items.length > 0)
   const allItems   = authorizedNav.flatMap(s => s.items)
