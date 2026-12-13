@@ -113,8 +113,7 @@ class ExamStudentAcademicRecordService
                 'nationality' => $student->nationality,
                 'gender' => $student->gender,
                 'date_of_birth' => $student->date_of_birth?->format('Y-m-d'),
-                // Neither address nor nationality is evidence of birthplace.
-                'place_of_birth' => null,
+                'place_of_birth' => \App\Support\StudentBirthplace::value($student),
             ],
             'terms' => $terms,
             'grade_scale' => [

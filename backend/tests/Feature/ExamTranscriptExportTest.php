@@ -38,6 +38,19 @@ class ExamTranscriptExportTest extends TestCase
         Sanctum::actingAs(User::findOrFail(1));
     }
 
+    public function test_birthplace_is_the_persisted_demographic_field_never_address_or_nationality(): void
+    {
+        Schema::table('students', fn (Blueprint $t) => $t->string('place_of_birth')->nullable());
+        foreach (['address', 'nationality'] as $column) {
+            if (!Schema::hasColumn('students', $column)) Schema::table('students', fn (Blueprint $t) => $t->string($column)->nullable());
+        }
+        ExamTranscriptFixture::attempt(1, 1, 1, 80);
+        DB::table('students')->where('student_id', 1)->update(['place_of_birth' => 'مكان ولادة اصطناعي', 'address' => 'عنوان سكن مختلف', 'nationality' => 'جنسية مختلفة']);
+        $this->getJson(self::URL)->assertOk()->assertJsonPath('data.exam_export.identity.place_of_birth', 'مكان ولادة اصطناعي');
+        DB::table('students')->where('student_id', 1)->update(['place_of_birth' => null]);
+        $this->getJson(self::URL)->assertOk()->assertJsonPath('data.exam_export.identity.place_of_birth', null);
+    }
+
     public function test_weighted_running_gpa_repeated_attempts_historical_level_and_no_writes(): void
     {
         DB::table('courses')->insert(['course_id' => 2, 'course_code' => 'M-102', 'course_name' => 'الرياضيات', 'credit_hours' => 2]);

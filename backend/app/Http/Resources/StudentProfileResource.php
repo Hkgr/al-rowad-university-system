@@ -19,6 +19,7 @@ class StudentProfileResource extends JsonResource
             'father_name' => $this->father_name,
             'mother_name' => $this->mother_name,
             'date_of_birth' => $this->date_of_birth,
+            'place_of_birth' => \App\Support\StudentBirthplace::value($this->resource),
             'gender' => $this->gender,
             'phone_number' => $this->phone_number,
             'email' => $this->email,

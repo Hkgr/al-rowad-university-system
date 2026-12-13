@@ -44,7 +44,7 @@ final class StudentStatusStatement
         $fields = [
             'first_name' => $student->first_name ?? '', 'last_name' => $student->last_name ?? '',
             'father_name' => $student->father_name ?? '', 'mother_name' => $student->mother_name ?? '',
-            'birth_place' => '', 'date_of_birth' => $student->date_of_birth?->format('Y-m-d') ?? '',
+            'birth_place' => \App\Support\StudentBirthplace::value($student) ?? '', 'date_of_birth' => $student->date_of_birth?->format('Y-m-d') ?? '',
             'study_level' => $student->currentAcademicLevel?->level_name ?? '', 'semester' => $semester,
             'college' => $student->academicProgram?->department?->college?->college_name ?? '',
             'department' => $student->academicProgram?->department?->department_name ?? '',
@@ -54,7 +54,7 @@ final class StudentStatusStatement
 
         return ['student_id' => $student->student_id, 'original_student_number' => $student->student_number, 'fields' => $fields,
             'hints' => array_filter(['national_id' => $nationalReason, 'semester' => $semester === '' ? 'لم تُحدد فترة حالية واحدة مرتبطة بالطالب؛ أدخل الفصل عند التحقق منه.' : '',
-                'study_level' => 'السنة الدراسية هنا هي المستوى المسجل، وليست العام الأكاديمي.', 'birth_place' => 'إدخال يدوي؛ لا يُستخدم العنوان مكانًا للميلاد.',
+                'study_level' => 'السنة الدراسية هنا هي المستوى المسجل، وليست العام الأكاديمي.', 'birth_place' => \App\Support\StudentBirthplace::value($student) ? '' : 'لم يُسجل مكان الولادة؛ يمكن إدخاله لهذه الوثيقة دون استخدام العنوان مكانًا له.',
                 'passport_number' => 'اختياري؛ يُترك فارغًا إن لم ينطبق.', 'issue_number' => 'أدخل رقم الإفادة المعتمد؛ لا يُنشأ رقم صادر تلقائيًا.'])];
     }
 

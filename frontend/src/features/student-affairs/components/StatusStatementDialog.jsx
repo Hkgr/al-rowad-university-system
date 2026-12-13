@@ -85,7 +85,7 @@ export default function StatusStatementDialog({ studentId, onClose }) {
       {!fields ? <><p role="status" className="text-[13px]">{error ? 'تعذر تحميل البيانات.' : 'تحميل بيانات الطالب…'}</p>{error && <button type="button" className={secondaryButton} onClick={() => { setError(''); setRetry(v => v + 1) }}>إعادة المحاولة</button>}</>
         : <div className="grid grid-cols-2 gap-4 max-[560px]:grid-cols-1">{statementFields.map(([key, label]) => <Field key={key} label={label} hint={context.hints?.[key] || (!fields[key] ? 'غير مسجل؛ يمكن استكماله يدويًا أو تركه فارغًا إن لم ينطبق.' : '')} error={errors[key]?.[0]}>
           <input className={inputClass} type={key === 'issue_date' ? 'date' : 'text'} value={fields[key]} disabled={busy}
-            required={['first_name', 'last_name', 'issue_number', 'issue_date'].includes(key)} maxLength={['college', 'department'].includes(key) ? 180 : 100}
+            required={['first_name', 'last_name', 'issue_number', 'issue_date'].includes(key)} maxLength={key === 'birth_place' ? 255 : (['college', 'department'].includes(key) ? 180 : 100)}
             onChange={e => setFields(current => ({ ...current, [key]: e.target.value }))} />
         </Field>)}</div>}
       <div className="flex flex-wrap gap-3"><button type="submit" className={primaryButton} disabled={!fields || busy}>{busy ? 'جارٍ استخراج الملف…' : 'استخراج PDF'}</button><button type="button" className={secondaryButton} disabled={busy} onClick={close}>إلغاء</button></div>

@@ -12,7 +12,7 @@ process.env.VITE_API_BASE_URL = 'http://127.0.0.1:9/api'
 const vite = await createServer({ mode: 'test', server: { middlewareMode: true, hmr: false }, appType: 'custom' })
 const { default: Edit } = await vite.ssrLoadModule('/src/features/student-affairs/pages/EditStudentPage.jsx')
 const { default: Add } = await vite.ssrLoadModule('/src/features/student-affairs/pages/AddStudentPage.jsx')
-const student = { student_id: 11, student_number: 'SYN-11', first_name: 'طالب اصطناعي', last_name: 'تجريبي', academic_program_id: 1, student_status_id: 1, current_academic_level_id: 2 }
+const student = { student_id: 11, student_number: 'SYN-11', first_name: 'طالب اصطناعي', last_name: 'تجريبي', place_of_birth: 'مكان ولادة اصطناعي', academic_program_id: 1, student_status_id: 1, current_academic_level_id: 2 }
 const options = { programs: [{ academic_program_id: 1, program_name: 'برنامج اصطناعي' }], statuses: [{ student_status_id: 1, status_name: 'نشط' }, { student_status_id: 2, status_name: 'مجمد' }], levels: [{ academic_level_id: 37, level_name: 'الأولى' }, { academic_level_id: 5, level_name: 'الثانية' }] }
 let root, router, container, requests, denyOptions, onRead
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) }) }
@@ -51,6 +51,20 @@ for (const path of ['/student-affairs/students/11/edit', '/vp/administrative/stu
   const payload = JSON.parse(requests.find(r => r.method === 'PUT').body)
   assert.equal(payload.student_status_id, '2')
   assert.ok(!Object.hasOwn(payload, 'current_academic_level_id'))
+  assert.ok(!Object.hasOwn(payload, 'place_of_birth'), 'an unrelated edit must not overwrite birthplace')
+})
+
+for (const path of ['/student-affairs/students/11/edit', '/vp/administrative/student-affairs/students/11/edit']) test('birthplace loads and clears explicitly in ' + path, async () => {
+  await mount(path)
+  const field = node('place_of_birth')
+  assert.equal(field.value, 'مكان ولادة اصطناعي')
+  field.type = 'text'
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, '')
+    field.dispatchEvent(new host.Event('input'))
+  })
+  await act(async () => allNodes(container).find(n => n.localName === 'form').dispatchEvent(new host.Event('submit'))); await settle()
+  assert.equal(JSON.parse(requests.find(r => r.method === 'PUT').body).place_of_birth, null)
 })
 test('add starts at the first configured level without a manual level selector', async () => {
   await mount('/student-affairs/students/add', true)
