@@ -10,6 +10,7 @@ export const ROLES = Object.freeze({
   technicalTeam: 'technical_team',
   ministryObserver: 'ministry_observer',
   universityOwner: 'university_owner',
+  administrativeAffairsDirector: 'administrative_affairs_director',
 })
 
 export const PERMISSIONS = Object.freeze({
@@ -54,6 +55,8 @@ export const PERMISSIONS = Object.freeze({
   semesterOfferingGovernanceReviewScientific: 'course_offerings.semester_governance.review_scientific',
   admissionsView: 'admissions.view',
   admissionsManage: 'admissions.manage',
+  // جداول الدوام: القاعات والمحاضرات (مدير الشؤون الإدارية)
+  timetableManage: 'timetable.manage',
   technicalPortalAccess: 'technical_portal.access',
   userAccountsView: 'user_accounts.view',
   userAccountsManage: 'user_accounts.manage',
@@ -213,6 +216,7 @@ export function landingRoute(user) {
   if (hasRole(ROLES.examOfficer, user)) return '/exam-board'
   if (hasRole(ROLES.registrationOfficer, user)) return '/student-affairs'
   if (hasRole(ROLES.technicalTeam, user) && canAccess(ACCESS.technicalPortal, user)) return '/technical'
+  if (hasRole(ROLES.administrativeAffairsDirector, user) && hasPermission(PERMISSIONS.timetableManage, user)) return '/timetable'
   if (canAll(['exams.view', 'exams.manage'], user)) return '/exam-board'
   if (canAccess(ACCESS.courseRegistration, user) && hasPermission('registration.manage', user)) return '/exam-board/course-registration'
   if (canAny(['attendance.manage', 'grades.manage'], user) && user?.employee_id) return '/professor'

@@ -48,6 +48,9 @@ import PositionsPage        from '../features/hr-dashboard/pages/PositionsPage'
 
 // ── الهيكل الأكاديمي (Academic Structure) ───────────────────────────────────
 import academicStructureNav  from '../features/academic-structure/nav'
+import timetableNav from '../features/timetable/nav'
+import RoomsPage from '../features/timetable/pages/RoomsPage'
+import SchedulePage from '../features/timetable/pages/SchedulePage'
 import AcademicStructureHome from '../features/academic-structure/pages/AcademicStructureHome'
 import CollegesPage          from '../features/academic-structure/pages/CollegesPage'
 import DepartmentsPage       from '../features/academic-structure/pages/DepartmentsPage'
@@ -315,6 +318,18 @@ const router = createBrowserRouter(createRoutesFromElements(
         {/* ── دليل هيئة الامتحانات / القبول والتسجيل / الإدخال اليدوي: union of the groups rendering examBoardNav ── */}
         <Route element={<ProtectedRoute {...GUIDE_ACCESS.examBoard}><GuideLayout nav={examBoardNav} guideId="examBoard" /></ProtectedRoute>}>
           <Route path="/exam-board/guide" element={<UserGuidePage guideId="examBoard" />} />
+        </Route>
+
+        {/* ── جداول الدوام: مدير الشؤون الإدارية ── */}
+        <Route
+          element={
+            <ProtectedRoute permissions={[PERMISSIONS.timetableManage]}>
+              <DashboardLayout nav={timetableNav} appTitle="الشؤون الإدارية" />
+            </ProtectedRoute>
+          }
+        >
+          <Route path="/timetable" element={<RoomsPage />} />
+          <Route path="/timetable/schedule" element={<SchedulePage />} />
         </Route>
 
         {/* ── الهيكل الأكاديمي dashboard ── */}
