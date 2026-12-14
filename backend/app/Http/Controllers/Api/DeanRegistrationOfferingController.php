@@ -12,6 +12,7 @@ use App\Services\DeanRegistrationOfferingService;
 use App\Services\CourseOfferingScheduleService;
 use App\Services\PreviousCourseFailureService;
 use App\Services\SemesterOfferingGovernanceService;
+use App\Support\Timetable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -135,6 +136,14 @@ class DeanRegistrationOfferingController extends Controller
         ReplaceCourseOfferingTimetableRequest $request,
         CourseOffering $courseOffering,
     ): JsonResponse {
+        // Once the university timetable is installed, مدير الشؤون الإدارية alone
+        // sets the days, times and rooms; the dean only reads them.
+        if (Timetable::scheduleSchemaReady()) {
+            $message = 'جدول الدوام يسجله مدير الشؤون الإدارية؛ يمكنك الاطلاع عليه فقط.';
+
+            return response()->json(['success' => false, 'message' => $message, 'error_code' => 'timetable_managed_centrally', 'errors' => []], 409);
+        }
+
         $description = $this->schedules->replace(
             $request->user(),
             $courseOffering,

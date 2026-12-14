@@ -7,12 +7,8 @@
 -- NULL means "not recorded yet". No existing row is changed or backfilled.
 USE `alrowad_uni_rust`;
 
-ALTER TABLE faculty_members
+ALTER TABLE `alrowad_uni_rust`.`faculty_members`
   ADD COLUMN IF NOT EXISTS contract_type VARCHAR(20) NULL AFTER academic_rank;
 
--- Verify: expect one row, column_type varchar(20), is_nullable YES.
-SELECT column_name, column_type, is_nullable
-FROM information_schema.columns
-WHERE table_schema = DATABASE()
-  AND table_name = 'faculty_members'
-  AND column_name = 'contract_type';
+-- Verify: expect one row, type varchar(20), Null YES.
+SHOW COLUMNS FROM `alrowad_uni_rust`.`faculty_members` LIKE 'contract_type';

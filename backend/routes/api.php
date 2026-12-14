@@ -662,6 +662,19 @@ Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveAccount::cla
     Route::apiResource('employee-unit-assignments', EmployeeUnitAssignmentController::class);
     Route::get('faculty-members/me', [FacultyMemberController::class, 'me']);
     Route::apiResource('faculty-members', FacultyMemberController::class);
+    // Read-only room map: every signed-in account (ministry accounts stay confined).
+    Route::get('timetable/room-map', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'roomMap']);
+    // Weekly timetables: buildings and rooms (مدير الشؤون الإدارية).
+    Route::middleware(\App\Http\Middleware\RequirePermission::class.':'.\App\Support\Timetable::PERMISSION_MANAGE)->group(function (): void {
+        Route::get('timetable/rooms', [\App\Http\Controllers\Api\TimetableRoomController::class, 'index']);
+        Route::post('timetable/rooms', [\App\Http\Controllers\Api\TimetableRoomController::class, 'store']);
+        Route::put('timetable/rooms/{room}', [\App\Http\Controllers\Api\TimetableRoomController::class, 'update'])->whereNumber('room');
+        Route::get('timetable/options', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'options']);
+        Route::get('timetable/entries', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'week']);
+        Route::post('timetable/entries', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'store']);
+        Route::delete('timetable/entries/{entry}', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'destroy'])->whereNumber('entry');
+        Route::put('timetable/periods', [\App\Http\Controllers\Api\TimetableScheduleController::class, 'periods']);
+    });
     Route::get('dean/dashboard', [DeanDashboardController::class, 'show'])
         ->middleware(\App\Http\Middleware\RequirePermission::class.':dashboards.view');
     Route::get('dean/students/gpa-summary', [StudentController::class, 'gpaSummary']);
