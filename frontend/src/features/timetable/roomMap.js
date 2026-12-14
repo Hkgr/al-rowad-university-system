@@ -9,25 +9,30 @@ export function universityNow(date, timeZone) {
   return { day: ISO_DAYS[parts.weekday], time: `${parts.hour}:${parts.minute}` }
 }
 
-export const runningPeriod = (periods, time) => periods.find(period => period.start_time <= time && time < period.end_time) ?? null
+// Years keep their own lecture times, so the map follows the clock, not lecture numbers.
+export const startTimes = (lectures, day) => [...new Set(lectures.filter(lecture => lecture.day_of_week === day).map(lecture => lecture.start_time))].sort()
 
-// What to show when the viewer has not picked a time: the lecture running now,
-// otherwise the next one today, otherwise the last; on a day off, the next university day.
-export function liveSlot(now, days, periods) {
+const runsAt = (lecture, time) => lecture.start_time <= time && time < lecture.end_time
+
+// What to show when the viewer has not picked a time: what is running now,
+// otherwise the next start today, otherwise the last; on a day off, the next university day.
+export function liveSlot(now, days, lectures) {
   if (!days.includes(now.day)) {
     const nextDay = days.find(day => day > now.day) ?? days[0]
-    return { day: nextDay, period: periods[0]?.period_number ?? null, running: false }
+    return { day: nextDay, time: startTimes(lectures, nextDay)[0] ?? null, running: false }
   }
-  const current = runningPeriod(periods, now.time)
-  const chosen = current ?? periods.find(period => period.start_time > now.time) ?? periods.at(-1)
-  return { day: now.day, period: chosen?.period_number ?? null, running: Boolean(current) }
+  if (lectures.some(lecture => lecture.day_of_week === now.day && runsAt(lecture, now.time))) {
+    return { day: now.day, time: now.time, running: true }
+  }
+  const starts = startTimes(lectures, now.day)
+  return { day: now.day, time: starts.find(start => start > now.time) ?? starts.at(-1) ?? null, running: false }
 }
 
-export const lecturesAt = (lectures, roomId, day, period) => lectures
-  .filter(lecture => lecture.room_id === roomId && lecture.day_of_week === day && lecture.period_number === period)
+export const lecturesAt = (lectures, roomId, day, time) => lectures
+  .filter(lecture => lecture.room_id === roomId && lecture.day_of_week === day && runsAt(lecture, time ?? ''))
 
 // Buildings with the rooms that match the filters for the shown time.
-export function mapView(buildings, lectures, { day, period, building = '', college = '', search = '' }) {
+export function mapView(buildings, lectures, { day, time, building = '', college = '', search = '' }) {
   const needle = search.trim().toLowerCase()
   return buildings
     .filter(item => !building || String(item.building_id) === String(building))
@@ -36,7 +41,7 @@ export function mapView(buildings, lectures, { day, period, building = '', colle
       rooms: item.rooms.map(room => ({
         ...room,
         open: !room.available_days || room.available_days.includes(day),
-        lectures: lecturesAt(lectures, room.room_id, day, period),
+        lectures: lecturesAt(lectures, room.room_id, day, time),
       }))
         .filter(room => !college || room.lectures.some(lecture => lecture.college_name === college))
         .filter(room => !needle || [room.label, room.room_name, ...room.lectures.flatMap(lecture => [lecture.course_name, lecture.course_code, lecture.teacher_name, lecture.department_name])]

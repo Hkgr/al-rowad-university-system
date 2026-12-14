@@ -33,11 +33,24 @@ const lectureText = entry => [
   entry.room_label?.split(' — ')[0],
 ].filter(Boolean).join(' - ')
 
+// Each study year may have its own lecture times (0 = courses outside the plan);
+// the others use the default ones.
+export const yearKey = level => (level === 'other' ? 0 : level)
+export const periodsFor = (week, level) => week.year_periods?.[yearKey(level)] ?? week.default_periods ?? []
+
+// The columns of a year: its periods, and any period only its lectures still use.
+export function gridPeriods(periods, entries, level) {
+  const columns = new Map(periods.map(period => [period.period_number, period]))
+  entries.filter(entry => inLevel(entry, level) && !columns.has(entry.period_number))
+    .forEach(({ period_number, start_time, end_time }) => columns.set(period_number, { period_number, start_time, end_time }))
+  return [...columns.values()].sort((a, b) => a.period_number - b.period_number)
+}
+
 // The printed/exported layout: one row per day, one column per year and period.
-export function exportTable({ entries, days, periods, tabs }) {
+export function exportTable({ entries, days, periodsOf, tabs }) {
   const columns = [{ header: 'اليوم', value: row => dayLabel(row.day) }]
-  tabs.forEach(tab => periods.forEach(period => columns.push({
-    header: `${tab.label} - م${period.period_number}`,
+  tabs.forEach(tab => gridPeriods(periodsOf(tab.key), entries, tab.key).forEach(period => columns.push({
+    header: `${tab.label} - م${period.period_number} (${period.start_time}–${period.end_time})`,
     value: row => cellEntries(entries, tab.key, row.day, period.period_number).map(lectureText).join(' / '),
   })))
   return { columns, rows: days.map(day => ({ day })) }
@@ -47,4 +60,4 @@ export const fetchOptions = () => apiRequest('/v1/timetable/options')
 export const fetchWeek = params => apiRequest(`/v1/timetable/entries?${new URLSearchParams(params)}`)
 export const addEntry = body => apiRequest('/v1/timetable/entries', { method: 'POST', body: JSON.stringify(body) })
 export const removeEntry = id => apiRequest(`/v1/timetable/entries/${id}`, { method: 'DELETE' })
-export const savePeriods = periods => apiRequest('/v1/timetable/periods', { method: 'PUT', body: JSON.stringify({ periods }) })
+export const savePeriods = body => apiRequest('/v1/timetable/periods', { method: 'PUT', body: JSON.stringify(body) })

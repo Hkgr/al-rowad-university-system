@@ -25,6 +25,14 @@ final class Timetable
         return self::schemaReady() && Schema::hasTable('university_lecture_periods') && Schema::hasTable('timetable_entries');
     }
 
+    /** Times per college and year, from database/sql/university-timetable-year-times/01_apply.sql. */
+    public static function yearTimesReady(): bool
+    {
+        return self::scheduleSchemaReady()
+            && Schema::hasTable('university_year_lecture_periods')
+            && Schema::hasColumn('timetable_entries', 'start_time');
+    }
+
     /** The tables come from database/sql/university-timetable-rooms/01_apply.sql. */
     public static function schemaReady(): bool
     {

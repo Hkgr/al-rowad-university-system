@@ -5,7 +5,7 @@ import { COMPONENT_LABELS, addEntry, dayLabel, inLevel, roomsForDay } from '../s
 
 const KIND_LABELS = { room: 'القاعة محجوزة', teacher: 'المدرس مشغول', course: 'المادة نفسها مسجلة' }
 
-export default function LectureDialog({ slot, level, collegeId, offerings, rooms, faculty, onClose, onSaved }) {
+export default function LectureDialog({ slot, time, level, collegeId, offerings, rooms, faculty, onClose, onSaved }) {
   const choices = offerings.filter(offering => inLevel(offering, level))
   const [form, setForm] = useState({ course_offering_id: '', component_type: 'theoretical', room_id: '', faculty_member_id: '', group_label: '' })
   const [saving, setSaving] = useState(false)
@@ -53,7 +53,7 @@ export default function LectureDialog({ slot, level, collegeId, offerings, rooms
 
   return (
     <Dialog
-      title={`إضافة محاضرة — ${dayLabel(slot.day)}، المحاضرة ${slot.period}`}
+      title={`إضافة محاضرة — ${dayLabel(slot.day)}، المحاضرة ${slot.period}${time ? ` (${time.start_time}–${time.end_time})` : ''}`}
       onClose={onClose}
       as="form"
       onSubmit={event => { event.preventDefault(); save(false) }}
@@ -105,7 +105,7 @@ export default function LectureDialog({ slot, level, collegeId, offerings, rooms
             <p className="font-bold flex items-center gap-2"><FaExclamationTriangle aria-hidden="true" />{clash.can_join ? 'المدرس والقاعة نفسهما بمحاضرة أخرى بنفس الوقت' : 'يوجد تعارض'}</p>
             {clash.conflicts.map(item => (
               <p key={item.timetable_entry_id}>
-                {item.kinds.map(kind => KIND_LABELS[kind]).join(' و')}: {item.course_name}{item.program_name ? ` (${item.program_name})` : ''} — {item.teacher_name ?? 'بلا مدرس'}، {item.room_label}
+                {item.kinds.map(kind => KIND_LABELS[kind]).join(' و')}: {item.course_name}{item.program_name ? ` (${item.program_name})` : ''} — {item.teacher_name ?? 'بلا مدرس'}، {item.room_label}، <span dir="ltr">{item.start_time}–{item.end_time}</span>
               </p>
             ))}
             {clash.can_join && <p>إذا كانت محاضرة واحدة تجمع المادتين أو المجموعتين فاضغط «تأكيد: محاضرة مشتركة».</p>}

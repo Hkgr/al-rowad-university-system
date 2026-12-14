@@ -4,7 +4,7 @@ import FilterBar from '../../../components/table/FilterBar'
 import { UNIVERSITY_TIME_ZONE } from '../../academic-calendar/calendarUtils'
 import { Notice, secondaryButton } from '../../vice-presidency/components/GovernanceUi'
 import RoomWeekDialog from '../components/RoomWeekDialog'
-import { fetchRoomMap, liveSlot, mapView, universityNow } from '../roomMap'
+import { fetchRoomMap, liveSlot, mapView, startTimes, universityNow } from '../roomMap'
 import { COMPONENT_LABELS, dayLabel } from '../schedule'
 
 const EMPTY_FILTERS = { search: '', building: '', college: '' }
@@ -39,12 +39,18 @@ export default function RoomMapPage() {
     return () => clearInterval(timer)
   }, [])
 
-  const periods = data?.periods ?? []
   const days = data?.days ?? []
   const lectures = data?.lectures ?? []
-  const live = days.length ? liveSlot(universityNow(now, UNIVERSITY_TIME_ZONE), days, periods) : { day: null, period: null, running: false }
+  const live = days.length ? liveSlot(universityNow(now, UNIVERSITY_TIME_ZONE), days, lectures) : { day: null, time: null, running: false }
   const slot = picked ?? live
-  const view = mapView(data?.buildings ?? [], lectures, { day: slot.day, period: slot.period, ...filters })
+  const view = mapView(data?.buildings ?? [], lectures, { day: slot.day, time: slot.time, ...filters })
+  const starts = startTimes(lectures, slot.day)
+  const activeStart = starts.filter(start => start <= (slot.time ?? '')).at(-1)
+  // Keeps the hour when changing the day, if that day has a lecture from then on.
+  const pickDay = day => {
+    const list = startTimes(lectures, day)
+    setPicked({ day, time: list.find(start => start >= (slot.time ?? '')) ?? list[0] ?? null })
+  }
   const busy = view.reduce((total, building) => total + building.rooms.filter(room => room.lectures.length).length, 0)
   const free = view.reduce((total, building) => total + building.rooms.filter(room => room.open && !room.lectures.length).length, 0)
   const colleges = [...new Set(lectures.map(lecture => lecture.college_name).filter(Boolean))].sort()
@@ -53,13 +59,13 @@ export default function RoomMapPage() {
 
   return (
     <div className="py-6 px-2" dir="rtl">
-      {openRoom && <RoomWeekDialog room={openRoom.room} buildingName={openRoom.buildingName} lectures={lectures} days={days} periods={periods} onClose={() => setOpenRoom(null)} />}
+      {openRoom && <RoomWeekDialog room={openRoom.room} buildingName={openRoom.buildingName} lectures={lectures} days={days} onClose={() => setOpenRoom(null)} />}
 
       <div className="flex items-center justify-between mb-5 gap-3 flex-wrap">
         <div>
           <h2 className="text-[20px] font-black text-text-dark mb-[3px]">مخطط القاعات</h2>
           <p className="text-[12.5px] text-text-light">
-            {!data ? 'جاري التحميل…' : [data.term?.label, slot.day ? dayLabel(slot.day) : null, slot.period ? `المحاضرة ${slot.period}` : null, `${busy} مشغولة · ${free} فارغة`].filter(Boolean).join(' — ')}
+            {!data ? 'جاري التحميل…' : [data.term?.label, slot.day ? dayLabel(slot.day) : null, slot.time ? `الساعة ${slot.time}` : null, `${busy} مشغولة · ${free} فارغة`].filter(Boolean).join(' — ')}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -79,15 +85,16 @@ export default function RoomMapPage() {
       {data?.ready && !data.term && <div className="mb-4"><Notice tone="info">لم يُسجَّل جدول دوام بعد.</Notice></div>}
       {data?.term && picked === null && !live.running && <div className="mb-4"><Notice tone="info">لا توجد محاضرة جارية الآن؛ المعروض أقرب محاضرة.</Notice></div>}
 
-      {data?.ready && periods.length > 0 && (
+      {data?.ready && data.term && (
         <>
           <div className="flex gap-2 flex-wrap mb-2" role="group" aria-label="اليوم">
-            {days.map(day => <button key={day} type="button" aria-pressed={day === slot.day} className={pill(day === slot.day)} onClick={() => setPicked({ day, period: slot.period })}>{dayLabel(day)}</button>)}
+            {days.map(day => <button key={day} type="button" aria-pressed={day === slot.day} className={pill(day === slot.day)} onClick={() => pickDay(day)}>{dayLabel(day)}</button>)}
           </div>
-          <div className="flex gap-2 flex-wrap mb-4" role="group" aria-label="المحاضرة">
-            {periods.map(period => (
-              <button key={period.period_number} type="button" aria-pressed={period.period_number === slot.period} className={pill(period.period_number === slot.period)} onClick={() => setPicked({ day: slot.day, period: period.period_number })}>
-                المحاضرة {period.period_number} <span className="font-normal opacity-80" dir="ltr">{period.start_time}–{period.end_time}</span>
+          <div className="flex gap-2 flex-wrap mb-4 items-center" role="group" aria-label="الساعة">
+            {starts.length === 0 && <span className="text-[12.5px] text-text-light">لا توجد محاضرات في هذا اليوم.</span>}
+            {starts.map(start => (
+              <button key={start} type="button" aria-pressed={start === activeStart} className={pill(start === activeStart)} onClick={() => setPicked({ day: slot.day, time: start })}>
+                <span dir="ltr">{start}</span>
               </button>
             ))}
           </div>
@@ -125,6 +132,7 @@ export default function RoomMapPage() {
                 {room.lectures.map(lecture => (
                   <div key={lecture.timetable_entry_id} className="mt-2 border-t border-primary/10 pt-2 text-[12px]">
                     <div className="font-bold text-text-dark">{lecture.course_name}</div>
+                    <div className="text-text-light" dir="ltr">{lecture.start_time} – {lecture.end_time}</div>
                     <div className="text-text-gray">{lecture.teacher_name ?? 'المدرس لم يحدد'}</div>
                     <div className="text-text-light">{[lecture.college_name, lecture.department_name].filter(Boolean).join(' — ')}</div>
                     <div className="text-text-light">{[lecture.level ? `السنة ${lecture.level}` : null, lecture.component_type === 'practical' ? COMPONENT_LABELS.practical : null, lecture.group_label].filter(Boolean).join(' · ')}</div>

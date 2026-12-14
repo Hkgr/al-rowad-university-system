@@ -21,9 +21,11 @@ use Illuminate\Validation\ValidationException;
 /**
  * The weekly timetable kept by مدير الشؤون الإدارية.
  *
- * A room or a teacher cannot be in two places in the same day and period. The
- * one exception is a joint lecture: the same teacher in the same room (for
- * example years 3 and 4 together), which must be confirmed explicitly.
+ * Each college and study year may have its own lecture times; the others use the
+ * default ones. So a room or a teacher cannot be in two places at overlapping
+ * times, whatever the lecture numbers are. The one exception is a joint lecture:
+ * the same teacher in the same room at the same times (for example years 3 and 4
+ * together), which must be confirmed explicitly.
  *
  * Every change is mirrored into course_offering_schedule_slots, which student
  * registration already uses for clash checks and which the dean, the advisor
@@ -33,27 +35,50 @@ class TimetableScheduleService
 {
     private const TYPE_LABELS = ['hall' => 'قاعة', 'amphitheater' => 'مدرج', 'lab' => 'مخبر'];
 
+    private const DAY_LABELS = [1 => 'الاثنين', 2 => 'الثلاثاء', 3 => 'الأربعاء', 4 => 'الخميس', 5 => 'الجمعة', 6 => 'السبت', 7 => 'الأحد'];
+
+    private const KIND_LABELS = ['room' => 'القاعة نفسها', 'teacher' => 'المدرس نفسه', 'course' => 'المادة نفسها'];
+
     public function __construct(private CourseOfferingInstructorCoverageService $coverage)
     {
     }
 
-    /** @return list<array{period_number: int, start_time: string, end_time: string}> */
+    /**
+     * The default times, used by every college and study year without its own.
+     *
+     * @return list<array{period_number: int, start_time: string, end_time: string}>
+     */
     public function periods(): array
     {
         return DB::table('university_lecture_periods')->orderBy('period_number')->get()
-            ->map(fn ($period): array => [
-                'period_number' => (int) $period->period_number,
-                'start_time' => substr((string) $period->start_time, 0, 5),
-                'end_time' => substr((string) $period->end_time, 0, 5),
-            ])->all();
+            ->map(fn ($period): array => $this->periodPayload($period))->all();
     }
 
     /**
-     * Sets the period times. A period that still holds lectures cannot be dropped.
+     * The study years of a college that have their own times.
+     *
+     * @return array<int, list<array{period_number: int, start_time: string, end_time: string}>>
+     */
+    public function yearPeriods(int $collegeId): array
+    {
+        return DB::table('university_year_lecture_periods')->where('college_id', $collegeId)
+            ->orderBy('study_year')->orderBy('period_number')->get()
+            ->groupBy('study_year')
+            ->map(fn (Collection $rows): array => $rows->map(fn ($period): array => $this->periodPayload($period))->values()->all())
+            ->all();
+    }
+
+    /**
+     * Sets the default times, or those of one college and study year (0 = courses
+     * outside the plan). An empty list returns that year to the default times.
+     *
+     * The lectures that use these times move with them, in the given term only when
+     * one is given. A period holding lectures cannot be dropped, and new times that
+     * would make two lectures overlap are refused.
      *
      * @param  list<array{period_number: int, start_time: string, end_time: string}>  $periods
      */
-    public function savePeriods(User $actor, array $periods): void
+    public function savePeriods(User $actor, array $periods, ?int $collegeId = null, ?int $studyYear = null, ?int $academicYearId = null, ?int $semesterId = null): void
     {
         usort($periods, fn (array $a, array $b): int => $a['period_number'] <=> $b['period_number']);
         $previousEnd = null;
@@ -67,21 +92,22 @@ class TimetableScheduleService
             $previousEnd = $period['end_time'];
         }
 
-        DB::transaction(function () use ($actor, $periods): void {
-            $numbers = array_column($periods, 'period_number');
-            $used = TimetableEntry::query()->whereNotIn('period_number', $numbers)->value('period_number');
-            if ($used !== null) {
-                $this->fail('periods', "لا يمكن حذف المحاضرة {$used} لأن فيها محاضرات مسجلة.");
+        DB::transaction(function () use ($actor, $periods, $collegeId, $studyYear, $academicYearId, $semesterId): void {
+            $affected = $this->lecturesUsing($collegeId, $studyYear, $academicYearId, $semesterId);
+            $effective = collect($periods === [] ? $this->periods() : $periods)->keyBy('period_number');
+            $dropped = $affected->first(fn (TimetableEntry $entry): bool => ! $effective->has($entry->period_number));
+            if ($dropped !== null) {
+                $this->fail('periods', "لا يمكن حذف المحاضرة {$dropped->period_number} لأن فيها محاضرات مسجلة.");
             }
-            DB::table('university_lecture_periods')->whereNotIn('period_number', $numbers)->delete();
-            foreach ($periods as $period) {
-                DB::table('university_lecture_periods')->updateOrInsert(
-                    ['period_number' => $period['period_number']],
-                    ['start_time' => $period['start_time'].':00', 'end_time' => $period['end_time'].':00', 'updated_at' => now()],
-                );
+
+            $this->storePeriods($periods, $collegeId, $studyYear);
+            foreach ($affected as $entry) {
+                $time = $effective->get($entry->period_number);
+                $entry->update(['start_time' => $time['start_time'].':00', 'end_time' => $time['end_time'].':00']);
             }
-            // Times changed: refresh the official slots of every scheduled offering.
-            TimetableEntry::query()->distinct()->pluck('course_offering_id')
+            $this->assertNoOverlaps($affected);
+            // Times changed: refresh the official slots of the offerings that moved.
+            $affected->pluck('course_offering_id')->unique()
                 ->each(fn ($id) => $this->mirrorOfficialSlots($actor, (int) $id));
         });
     }
@@ -89,7 +115,7 @@ class TimetableScheduleService
     /**
      * The lectures of one college in one term, and the offerings that can be placed.
      *
-     * @return array{entries: list<array<string, mixed>>, offerings: list<array<string, mixed>>}
+     * @return array{entries: list<array<string, mixed>>, offerings: list<array<string, mixed>>, default_periods: list<array<string, mixed>>, year_periods: object}
      */
     public function collegeWeek(int $academicYearId, int $semesterId, int $collegeId): array
     {
@@ -111,6 +137,8 @@ class TimetableScheduleService
             ->all();
 
         return [
+            'default_periods' => $this->periods(),
+            'year_periods' => (object) $this->yearPeriods($collegeId),
             'entries' => $entries,
             'offerings' => $offerings->map(function (CourseOffering $offering) use ($levels): array {
                 $required = $this->coverage->requiredRoles($offering->course);
@@ -151,37 +179,17 @@ class TimetableScheduleService
             $period = (int) $data['period_number'];
             $component = (string) $data['component_type'];
             $group = trim((string) ($data['group_label'] ?? '')) ?: null;
-            $this->assertPlaceable($offering, $room, $component, $day, $period);
-
-            $sameTime = TimetableEntry::query()
-                ->where('day_of_week', $day)->where('period_number', $period)
-                ->whereHas('courseOffering', fn (Builder $q) => $q
-                    ->where('academic_year_id', $offering->academic_year_id)
-                    ->where('semester_id', $offering->semester_id))
-                ->with(['courseOffering.course', 'courseOffering.academicProgram.department', 'room.building', 'facultyMember.employee'])
-                ->get();
+            $time = $this->assertPlaceable($offering, $room, $component, $day, $period);
+            [$start, $end] = [$time['start_time'].':00', $time['end_time'].':00'];
 
             $conflicts = [];
             $hard = false;
-            foreach ($sameTime as $other) {
-                $sameOffering = (int) $other->course_offering_id === (int) $offering->course_offering_id;
-                $sameRoom = (int) $other->room_id === (int) $room->room_id;
-                $sameTeacher = $facultyId !== null && (int) $other->faculty_member_id === $facultyId;
-                $kinds = [];
-                if ($sameOffering && ($group === null || $other->group_label === null || $other->group_label === $group)) {
-                    $kinds[] = 'course';
-                }
-                if ($sameRoom) {
-                    $kinds[] = 'room';
-                }
-                if ($sameTeacher) {
-                    $kinds[] = 'teacher';
-                }
+            foreach ($this->overlapping((int) $offering->academic_year_id, (int) $offering->semester_id, $day, $start, $end) as $other) {
+                $kinds = $this->clashKinds($other, (int) $offering->course_offering_id, (int) $room->room_id, $facultyId, $group);
                 if ($kinds === []) {
                     continue;
                 }
-                // A joint lecture is the same teacher in the same room for another offering or group.
-                $joint = $sameRoom && $sameTeacher && ! in_array('course', $kinds, true);
+                $joint = $this->isJoint($kinds, $other, $start, $end);
                 if ($joint && ($data['joint'] ?? false)) {
                     continue;
                 }
@@ -198,6 +206,8 @@ class TimetableScheduleService
                 'component_type' => $component,
                 'day_of_week' => $day,
                 'period_number' => $period,
+                'start_time' => $start,
+                'end_time' => $end,
                 'room_id' => $room->room_id,
                 'faculty_member_id' => $facultyId,
                 'group_label' => $group,
@@ -220,7 +230,8 @@ class TimetableScheduleService
         });
     }
 
-    private function assertPlaceable(CourseOffering $offering, UniversityRoom $room, string $component, int $day, int $period): void
+    /** @return array{period_number: int, start_time: string, end_time: string} the times of this lecture */
+    private function assertPlaceable(CourseOffering $offering, UniversityRoom $room, string $component, int $day, int $period): array
     {
         $required = $this->coverage->requiredRoles($offering->course);
         if ($required !== [] && ! in_array($component, $required, true)) {
@@ -229,7 +240,10 @@ class TimetableScheduleService
         if (! in_array($day, Timetable::UNIVERSITY_DAYS, true)) {
             $this->fail('day_of_week', 'هذا اليوم ليس من أيام دوام الجامعة.');
         }
-        if (! DB::table('university_lecture_periods')->where('period_number', $period)->exists()) {
+        $collegeId = $this->collegeOf($offering);
+        $studyYear = $this->levelOrders(collect([$offering]))[(int) $offering->course_offering_id] ?? 0;
+        $time = collect($this->yearPeriods($collegeId)[$studyYear] ?? $this->periods())->firstWhere('period_number', $period);
+        if ($time === null) {
             $this->fail('period_number', "حدّد وقت المحاضرة {$period} أولًا من «أوقات المحاضرات».");
         }
         if ($room->status === 'inactive') {
@@ -239,9 +253,126 @@ class TimetableScheduleService
         if ($days !== null && ! in_array($day, $days, true)) {
             $this->fail('room_id', 'هذه القاعة غير متاحة للجامعة في هذا اليوم.');
         }
-        $collegeId = $offering->academicProgram?->department?->college_id ?? $offering->department?->college_id;
-        if ($room->college_id !== null && (int) $room->college_id !== (int) $collegeId) {
+        if ($room->college_id !== null && (int) $room->college_id !== $collegeId) {
             $this->fail('room_id', 'هذه القاعة مخصصة لكلية أخرى.');
+        }
+
+        return $time;
+    }
+
+    private function collegeOf(CourseOffering $offering): int
+    {
+        return (int) ($offering->academicProgram?->department?->college_id ?? $offering->department?->college_id);
+    }
+
+    /** @return array{period_number: int, start_time: string, end_time: string} */
+    private function periodPayload(object $period): array
+    {
+        return [
+            'period_number' => (int) $period->period_number,
+            'start_time' => substr((string) $period->start_time, 0, 5),
+            'end_time' => substr((string) $period->end_time, 0, 5),
+        ];
+    }
+
+    /** Replaces the rows of the default times, or of one college and study year. */
+    private function storePeriods(array $periods, ?int $collegeId, ?int $studyYear): void
+    {
+        $table = $collegeId === null ? 'university_lecture_periods' : 'university_year_lecture_periods';
+        $scope = $collegeId === null ? [] : ['college_id' => $collegeId, 'study_year' => $studyYear];
+
+        DB::table($table)->where($scope)->whereNotIn('period_number', array_column($periods, 'period_number'))->delete();
+        foreach ($periods as $period) {
+            DB::table($table)->updateOrInsert(
+                $scope + ['period_number' => $period['period_number']],
+                ['start_time' => $period['start_time'].':00', 'end_time' => $period['end_time'].':00', 'updated_at' => now()],
+            );
+        }
+    }
+
+    /**
+     * The lectures that follow the times being saved: those of one college and
+     * study year, or, for the default times, of every year without its own.
+     *
+     * @return Collection<int, TimetableEntry>
+     */
+    private function lecturesUsing(?int $collegeId, ?int $studyYear, ?int $academicYearId, ?int $semesterId): Collection
+    {
+        $entries = TimetableEntry::query()
+            ->when($academicYearId !== null, fn (Builder $query) => $query->whereHas('courseOffering', fn (Builder $o) => $o
+                ->where('academic_year_id', $academicYearId)->where('semester_id', $semesterId)))
+            ->with(['courseOffering.course', 'courseOffering.academicProgram.department', 'courseOffering.department'])
+            ->lockForUpdate()->get();
+        $levels = $this->levelOrders($entries->pluck('courseOffering')->filter()->unique('course_offering_id')->values());
+        $own = DB::table('university_year_lecture_periods')->select('college_id', 'study_year')->distinct()->get()
+            ->map(fn ($row): string => $row->college_id.':'.$row->study_year)->flip();
+
+        return $entries->filter(function (TimetableEntry $entry) use ($collegeId, $studyYear, $levels, $own): bool {
+            $college = $this->collegeOf($entry->courseOffering);
+            $year = $levels[(int) $entry->course_offering_id] ?? 0;
+
+            return $collegeId === null ? ! $own->has($college.':'.$year) : $college === $collegeId && $year === $studyYear;
+        })->values();
+    }
+
+    /**
+     * The lectures of a term that run during any part of the given times.
+     *
+     * @return Collection<int, TimetableEntry>
+     */
+    private function overlapping(int $academicYearId, int $semesterId, int $day, string $start, string $end): Collection
+    {
+        return TimetableEntry::query()
+            ->where('day_of_week', $day)->where('start_time', '<', $end)->where('end_time', '>', $start)
+            ->whereHas('courseOffering', fn (Builder $q) => $q->where('academic_year_id', $academicYearId)->where('semester_id', $semesterId))
+            ->with(['courseOffering.course', 'courseOffering.academicProgram.department', 'room.building', 'facultyMember.employee'])
+            ->get();
+    }
+
+    /** @return list<string> What an overlapping lecture shares: course, room, teacher. */
+    private function clashKinds(TimetableEntry $other, int $offeringId, int $roomId, ?int $facultyId, ?string $group): array
+    {
+        $kinds = [];
+        if ((int) $other->course_offering_id === $offeringId && ($group === null || $other->group_label === null || $other->group_label === $group)) {
+            $kinds[] = 'course';
+        }
+        if ((int) $other->room_id === $roomId) {
+            $kinds[] = 'room';
+        }
+        if ($facultyId !== null && (int) $other->faculty_member_id === $facultyId) {
+            $kinds[] = 'teacher';
+        }
+
+        return $kinds;
+    }
+
+    /** A joint lecture: same teacher, room and times, for another offering or group. */
+    private function isJoint(array $kinds, TimetableEntry $other, string $start, string $end): bool
+    {
+        return in_array('room', $kinds, true) && in_array('teacher', $kinds, true) && ! in_array('course', $kinds, true)
+            && substr((string) $other->start_time, 0, 5) === substr($start, 0, 5)
+            && substr((string) $other->end_time, 0, 5) === substr($end, 0, 5);
+    }
+
+    /** Refuses moved lectures that now overlap another one; the transaction rolls back. */
+    private function assertNoOverlaps(Collection $moved): void
+    {
+        foreach ($moved as $entry) {
+            $offering = $entry->courseOffering;
+            $others = $this->overlapping((int) $offering->academic_year_id, (int) $offering->semester_id, $entry->day_of_week, $entry->start_time, $entry->end_time);
+            foreach ($others as $other) {
+                if ((int) $other->timetable_entry_id === (int) $entry->timetable_entry_id) {
+                    continue;
+                }
+                $facultyId = $entry->faculty_member_id === null ? null : (int) $entry->faculty_member_id;
+                $kinds = $this->clashKinds($other, (int) $entry->course_offering_id, (int) $entry->room_id, $facultyId, $entry->group_label);
+                if ($kinds === [] || $this->isJoint($kinds, $other, $entry->start_time, $entry->end_time)) {
+                    continue;
+                }
+                $shared = implode(' و', array_map(fn (string $kind): string => self::KIND_LABELS[$kind], $kinds));
+                $this->fail('periods', "لا يمكن حفظ الأوقات: «{$offering->course?->course_name}» و«{$other->courseOffering?->course?->course_name}» "
+                    .'تصبحان متداخلتين يوم '.self::DAY_LABELS[$entry->day_of_week]." ({$shared}).");
+            }
         }
     }
 
@@ -275,7 +406,6 @@ class TimetableScheduleService
         }
         $offering = CourseOffering::query()->with('course')->findOrFail($offeringId);
         $required = $this->coverage->requiredRoles($offering->course);
-        $periods = collect($this->periods())->keyBy('period_number');
         $entries = TimetableEntry::query()->where('course_offering_id', $offeringId)->with('room.building')->get()
             ->filter(fn (TimetableEntry $entry): bool => in_array($entry->component_type, $required, true));
 
@@ -283,7 +413,7 @@ class TimetableScheduleService
         foreach ($entries->groupBy('component_type') as $componentEntries) {
             [$grouped, $whole] = $componentEntries->partition(fn (TimetableEntry $entry): bool => $entry->group_label !== null);
             $times = $grouped->groupBy('group_label')->map(fn (Collection $rows): string => $rows
-                ->map(fn (TimetableEntry $entry): string => $entry->day_of_week.'-'.$entry->period_number)
+                ->map(fn (TimetableEntry $entry): string => $entry->day_of_week.'-'.$entry->start_time.'-'.$entry->end_time)
                 ->sort()->values()->implode(','));
             $shared = $shared->concat($whole);
             if ($times->unique()->count() === 1) {
@@ -292,19 +422,15 @@ class TimetableScheduleService
         }
 
         CourseOfferingScheduleSlot::query()->where('course_offering_id', $offeringId)->delete();
-        $shared->groupBy(fn (TimetableEntry $entry): string => "{$entry->component_type}|{$entry->day_of_week}|{$entry->period_number}")
-            ->each(function (Collection $rows) use ($actor, $offeringId, $periods): void {
+        $shared->groupBy(fn (TimetableEntry $entry): string => "{$entry->component_type}|{$entry->day_of_week}|{$entry->start_time}|{$entry->end_time}")
+            ->each(function (Collection $rows) use ($actor, $offeringId): void {
                 $first = $rows->first();
-                $time = $periods->get($first->period_number);
-                if ($time === null) {
-                    return;
-                }
                 CourseOfferingScheduleSlot::query()->create([
                     'course_offering_id' => $offeringId,
                     'component_type' => $first->component_type,
                     'day_of_week' => $first->day_of_week,
-                    'start_time' => $time['start_time'].':00',
-                    'end_time' => $time['end_time'].':00',
+                    'start_time' => $first->start_time,
+                    'end_time' => $first->end_time,
                     'location_label' => mb_substr($rows->map(fn (TimetableEntry $entry): string => $this->roomLabel($entry->room))->unique()->implode('، '), 0, 150),
                     'created_by_user_id' => $actor->user_id,
                 ]);
@@ -367,7 +493,7 @@ class TimetableScheduleService
         $entries = TimetableEntry::query()
             ->whereHas('courseOffering', fn (Builder $q) => $q->where('academic_year_id', $academicYearId)->where('semester_id', $semesterId))
             ->with(['courseOffering.course', 'courseOffering.academicProgram.department.college', 'courseOffering.department.college', 'facultyMember.employee'])
-            ->orderBy('day_of_week')->orderBy('period_number')->orderBy('timetable_entry_id')
+            ->orderBy('day_of_week')->orderBy('start_time')->orderBy('timetable_entry_id')
             ->get();
         $levels = $this->levelOrders($entries->pluck('courseOffering')->filter()->unique('course_offering_id')->values());
 
@@ -383,6 +509,8 @@ class TimetableScheduleService
                     'room_id' => $entry->room_id,
                     'day_of_week' => $entry->day_of_week,
                     'period_number' => $entry->period_number,
+                    'start_time' => substr((string) $entry->start_time, 0, 5),
+                    'end_time' => substr((string) $entry->end_time, 0, 5),
                     'course_code' => $offering?->course?->course_code,
                     'course_name' => $offering?->course?->course_name,
                     'college_name' => $department?->college?->college_name,
@@ -454,6 +582,8 @@ class TimetableScheduleService
             'component_type' => $entry->component_type,
             'day_of_week' => $entry->day_of_week,
             'period_number' => $entry->period_number,
+            'start_time' => substr((string) $entry->start_time, 0, 5),
+            'end_time' => substr((string) $entry->end_time, 0, 5),
             'room_id' => $entry->room_id,
             'room_label' => $this->roomLabel($entry->room),
             'faculty_member_id' => $entry->faculty_member_id,
