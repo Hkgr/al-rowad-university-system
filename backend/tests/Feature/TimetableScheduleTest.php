@@ -189,6 +189,49 @@ final class TimetableScheduleTest extends TestCase
             ->assertJsonPath('data.term', null)->assertJsonPath('data.lectures', []);
     }
 
+    public function test_each_college_year_keeps_its_own_times_and_clashes_follow_the_clock(): void
+    {
+        $this->actingAsUser(self::DIRECTOR);
+        $this->savePeriods();
+
+        // Year 1 of college 2 starts at 11:00; the other years keep the default times.
+        $late = ['college_id' => 2, 'study_year' => 1, 'academic_year_id' => 1, 'semester_id' => 1];
+        $this->putJson(self::API.'/periods', $late + ['periods' => [['period_number' => 1, 'start_time' => '11:00', 'end_time' => '12:30']]])->assertOk();
+        self::assertSame(2, DB::table('university_lecture_periods')->count());
+        self::assertSame(1, DB::table('university_year_lecture_periods')->count());
+
+        // Both are "lecture 1" in room 1, at different times of the day.
+        $this->postJson(self::API.'/entries', $this->lecture())->assertCreated();
+        $this->postJson(self::API.'/entries', $this->lecture(['course_offering_id' => 2, 'faculty_member_id' => 2]))->assertCreated();
+        self::assertSame(['09:00:00', '11:00:00'], DB::table('timetable_entries')->orderBy('course_offering_id')->pluck('start_time')->all());
+
+        // Lecture 2 of the default times (10:45-12:15) overlaps the 11:00 lecture in the same room.
+        $this->postJson(self::API.'/entries', $this->lecture(['course_offering_id' => 3, 'period_number' => 2, 'faculty_member_id' => null]))
+            ->assertStatus(409)->assertJsonPath('errors.conflicts.0.start_time', '11:00')->assertJsonPath('errors.can_join', false);
+
+        // Changing the default times leaves that year alone.
+        $this->savePeriods('08:30');
+        self::assertSame(['08:30:00', '11:00:00'], DB::table('timetable_entries')->orderBy('course_offering_id')->pluck('start_time')->all());
+
+        // New times that would put two lectures in one room together are refused and nothing moves.
+        $this->putJson(self::API.'/periods', $late + ['periods' => [['period_number' => 1, 'start_time' => '09:00', 'end_time' => '10:00']]])
+            ->assertStatus(422)->assertJsonValidationErrors('periods');
+        self::assertSame('11:00:00', DB::table('university_year_lecture_periods')->value('start_time'));
+        self::assertSame('11:00:00', DB::table('timetable_entries')->where('course_offering_id', 2)->value('start_time'));
+
+        $this->getJson(self::API.'/entries?academic_year_id=1&semester_id=1&college_id=2')->assertOk()
+            ->assertJsonPath('data.year_periods.1.0.start_time', '11:00')
+            ->assertJsonPath('data.default_periods.0.start_time', '08:30')
+            ->assertJsonPath('data.entries.0.end_time', '12:30');
+
+        // Returning the year to the default times is also checked for clashes.
+        $this->putJson(self::API.'/periods', $late + ['periods' => []])->assertStatus(422);
+        DB::table('timetable_entries')->where('course_offering_id', 1)->delete();
+        $this->putJson(self::API.'/periods', $late + ['periods' => []])->assertOk();
+        self::assertSame(0, DB::table('university_year_lecture_periods')->count());
+        self::assertSame('08:30:00', DB::table('timetable_entries')->where('course_offering_id', 2)->value('start_time'));
+    }
+
     private function savePeriods(string $firstStart = '09:00'): void
     {
         $this->putJson(self::API.'/periods', ['periods' => [
@@ -235,12 +278,23 @@ final class TimetableScheduleTest extends TestCase
             $t->string('end_time', 8);
             $t->timestamps();
         });
+        Schema::create('university_year_lecture_periods', function (Blueprint $t): void {
+            $t->integer('college_id');
+            $t->integer('study_year');
+            $t->integer('period_number');
+            $t->string('start_time', 8);
+            $t->string('end_time', 8);
+            $t->timestamps();
+            $t->primary(['college_id', 'study_year', 'period_number']);
+        });
         Schema::create('timetable_entries', function (Blueprint $t): void {
             $t->increments('timetable_entry_id');
             $t->integer('course_offering_id');
             $t->string('component_type', 16);
             $t->integer('day_of_week');
             $t->integer('period_number');
+            $t->string('start_time', 8)->nullable();
+            $t->string('end_time', 8)->nullable();
             $t->integer('room_id');
             $t->integer('faculty_member_id')->nullable();
             $t->string('group_label', 50)->nullable();

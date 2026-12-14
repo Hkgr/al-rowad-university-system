@@ -27,7 +27,7 @@ class TimetableScheduleController extends Controller
 
     public function options(): JsonResponse
     {
-        if (! Timetable::scheduleSchemaReady()) {
+        if (! Timetable::yearTimesReady()) {
             return $this->ok(['ready' => false, 'academic_years' => [], 'semesters' => [], 'colleges' => [], 'rooms' => [], 'faculty' => [], 'periods' => [], 'days' => Timetable::UNIVERSITY_DAYS]);
         }
 
@@ -65,8 +65,8 @@ class TimetableScheduleController extends Controller
      */
     public function roomMap(Request $request): JsonResponse
     {
-        if (! Timetable::scheduleSchemaReady()) {
-            return $this->ok(['ready' => false, 'terms' => [], 'term' => null, 'periods' => [], 'days' => Timetable::UNIVERSITY_DAYS, 'buildings' => [], 'lectures' => []]);
+        if (! Timetable::yearTimesReady()) {
+            return $this->ok(['ready' => false, 'terms' => [], 'term' => null, 'days' => Timetable::UNIVERSITY_DAYS, 'buildings' => [], 'lectures' => []]);
         }
         $data = $request->validate([
             'academic_year_id' => ['required_with:semester_id', 'integer'],
@@ -82,7 +82,6 @@ class TimetableScheduleController extends Controller
             'ready' => true,
             'terms' => $terms,
             'term' => $term,
-            'periods' => $this->schedule->periods(),
             'days' => Timetable::UNIVERSITY_DAYS,
         ] + $this->schedule->roomMap($term['academic_year_id'] ?? null, $term['semester_id'] ?? null));
     }
@@ -139,25 +138,31 @@ class TimetableScheduleController extends Controller
     public function periods(Request $request): JsonResponse
     {
         $this->assertReady();
+        // With a college and study year, an empty list returns that year to the default times.
         $data = $request->validate([
-            'periods' => ['required', 'array', 'min:1', 'max:12'],
+            'college_id' => ['nullable', 'integer', 'required_with:study_year', 'exists:colleges,college_id'],
+            'study_year' => ['nullable', 'integer', 'required_with:college_id', 'between:0,12'],
+            'academic_year_id' => ['nullable', 'integer', 'required_with:semester_id'],
+            'semester_id' => ['nullable', 'integer', 'required_with:academic_year_id'],
+            'periods' => [$request->filled('college_id') ? 'present' : 'required', 'array', 'max:12'],
             'periods.*.period_number' => ['required', 'integer', 'between:1,12', 'distinct'],
             'periods.*.start_time' => ['required', 'date_format:H:i'],
             'periods.*.end_time' => ['required', 'date_format:H:i'],
         ], ['required' => 'هذا الحقل مطلوب.', 'date_format' => 'اكتب الوقت بصيغة ساعة:دقيقة.', 'distinct' => 'رقم المحاضرة مكرر.']);
 
+        $number = fn (string $key): ?int => isset($data[$key]) ? (int) $data[$key] : null;
         $this->schedule->savePeriods($request->user(), array_map(fn (array $period): array => [
             'period_number' => (int) $period['period_number'],
             'start_time' => $period['start_time'],
             'end_time' => $period['end_time'],
-        ], array_values($data['periods'])));
+        ], array_values($data['periods'])), $number('college_id'), $number('study_year'), $number('academic_year_id'), $number('semester_id'));
 
-        return $this->ok(['periods' => $this->schedule->periods()], 'تم حفظ أوقات المحاضرات.');
+        return $this->ok([], 'تم حفظ أوقات المحاضرات.');
     }
 
     private function assertReady(): void
     {
-        abort_unless(Timetable::scheduleSchemaReady(), 503, 'جداول الدوام غير مهيأة في قاعدة البيانات بعد.');
+        abort_unless(Timetable::yearTimesReady(), 503, 'جداول الدوام غير مهيأة في قاعدة البيانات بعد.');
     }
 
     private function ok(mixed $data, string $message = 'Operation completed successfully', int $status = 200): JsonResponse

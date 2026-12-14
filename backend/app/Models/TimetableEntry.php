@@ -13,7 +13,7 @@ class TimetableEntry extends Model
     protected $primaryKey = 'timetable_entry_id';
 
     protected $fillable = [
-        'course_offering_id', 'component_type', 'day_of_week', 'period_number',
+        'course_offering_id', 'component_type', 'day_of_week', 'period_number', 'start_time', 'end_time',
         'room_id', 'faculty_member_id', 'group_label', 'created_by_user_id',
     ];
 

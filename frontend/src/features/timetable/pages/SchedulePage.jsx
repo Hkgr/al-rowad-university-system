@@ -6,9 +6,9 @@ import { exportRowsToPdf } from '../../../utils/pdfExport'
 import { Notice, secondaryButton } from '../../vice-presidency/components/GovernanceUi'
 import LectureDialog from '../components/LectureDialog'
 import PeriodsDialog from '../components/PeriodsDialog'
-import { cellEntries, dayLabel, exportTable, fetchOptions, fetchWeek, inLevel, levelTabs, removeEntry } from '../schedule'
+import { cellEntries, dayLabel, exportTable, fetchOptions, fetchWeek, gridPeriods, inLevel, levelTabs, periodsFor, removeEntry, yearKey } from '../schedule'
 
-const EMPTY_WEEK = { key: '', entries: [], offerings: [] }
+const EMPTY_WEEK = { key: '', entries: [], offerings: [], default_periods: [], year_periods: {} }
 
 export default function SchedulePage() {
   const [options, setOptions] = useState(null)
@@ -60,14 +60,18 @@ export default function SchedulePage() {
   }, [ready, complete, loadWeek])
 
   // Never show another college's lectures while the new ones load.
-  const current = week.key === termKey ? week : EMPTY_WEEK
-  const periods = options?.periods ?? []
+  const loaded = week.key === termKey
+  const current = loaded ? week : EMPTY_WEEK
   const days = options?.days ?? []
   const tabs = levelTabs(current.offerings, current.entries)
   const countIn = key => current.entries.filter(entry => inLevel(entry, key)).length
   // Until a year is picked, open the first one that already has lectures.
   const activeLevel = tabs.some(tab => tab.key === level) ? level : (tabs.find(tab => countIn(tab.key) > 0) ?? tabs[0]).key
   const collegeName = options?.colleges.find(college => String(college.college_id) === term.college_id)?.college_name ?? ''
+  const periods = periodsFor(current, activeLevel)
+  const columns = gridPeriods(periods, current.entries, activeLevel)
+  const activeTab = tabs.find(tab => tab.key === activeLevel)
+  const yearLabel = activeLevel === 'other' ? 'المواد خارج الخطة' : activeTab.label
 
   async function remove(entry) {
     if (!window.confirm(`حذف محاضرة «${entry.course_name}» يوم ${dayLabel(entry.day_of_week)}؟`)) return
@@ -80,7 +84,7 @@ export default function SchedulePage() {
   }
 
   function download(kind) {
-    const { columns, rows } = exportTable({ entries: current.entries, days, periods, tabs })
+    const { columns, rows } = exportTable({ entries: current.entries, days, periodsOf: key => periodsFor(current, key), tabs })
     const title = `جدول الدوام — ${collegeName}`
     const termLabel = [
       options.semesters.find(item => String(item.semester_id) === term.semester_id)?.semester_name,
@@ -99,6 +103,7 @@ export default function SchedulePage() {
       {slot && (
         <LectureDialog
           slot={slot}
+          time={columns.find(period => period.period_number === slot.period)}
           level={activeLevel}
           collegeId={term.college_id}
           offerings={current.offerings}
@@ -108,7 +113,19 @@ export default function SchedulePage() {
           onSaved={warnings => { setSlot(null); setNotices(warnings); loadWeek() }}
         />
       )}
-      {periodsOpen && <PeriodsDialog periods={periods} onClose={() => setPeriodsOpen(false)} onSaved={() => { setPeriodsOpen(false); loadOptions() }} />}
+      {periodsOpen && (
+        <PeriodsDialog
+          periods={periods}
+          defaultPeriods={current.default_periods}
+          custom={Boolean(current.year_periods?.[yearKey(activeLevel)])}
+          yearLabel={yearLabel}
+          collegeName={collegeName}
+          scope={{ college_id: Number(term.college_id), study_year: yearKey(activeLevel) }}
+          term={{ academic_year_id: Number(term.academic_year_id), semester_id: Number(term.semester_id) }}
+          onClose={() => setPeriodsOpen(false)}
+          onSaved={() => { setPeriodsOpen(false); loadWeek() }}
+        />
+      )}
 
       <div className="flex items-center justify-between mb-5 gap-3 flex-wrap">
         <div>
@@ -116,7 +133,7 @@ export default function SchedulePage() {
           <p className="text-[12.5px] text-text-light">{collegeName || 'اختر الكلية'} — {current.entries.length} محاضرة</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <button type="button" className={secondaryButton} onClick={() => setPeriodsOpen(true)} disabled={!ready}><span className="flex items-center gap-2"><FaClock /> أوقات المحاضرات</span></button>
+          <button type="button" className={secondaryButton} onClick={() => setPeriodsOpen(true)} disabled={!ready || !loaded}><span className="flex items-center gap-2"><FaClock /> أوقات المحاضرات</span></button>
           <button type="button" className={secondaryButton} onClick={() => download('excel')} disabled={!canExport}><span className="flex items-center gap-2"><FaFileExcel className="text-green-600" /> Excel</span></button>
           <button type="button" className={secondaryButton} onClick={() => download('pdf')} disabled={!canExport}><span className="flex items-center gap-2"><FaFilePdf className="text-red-500" /> PDF</span></button>
         </div>
@@ -145,22 +162,24 @@ export default function SchedulePage() {
             ))}
           </div>
 
-          {periods.length === 0 ? (
+          {!loaded ? (
+            <p className="text-[12.5px] text-text-light">جاري التحميل…</p>
+          ) : columns.length === 0 ? (
             <Notice tone="info">ابدأ بتحديد «أوقات المحاضرات» (المحاضرة 1، 2…)، ثم تظهر الشبكة.</Notice>
           ) : (
             <div className="overflow-x-auto rounded-[14px] border border-primary/12 bg-white">
-              <table className="w-full table-fixed border-collapse text-[12px]" style={{ minWidth: 110 + periods.length * 170 }}>
+              <table className="w-full table-fixed border-collapse text-[12px]" style={{ minWidth: 110 + columns.length * 170 }}>
                 <thead>
                   <tr className="bg-text-dark text-white">
                     <th className="w-[100px] p-3 font-bold">اليوم</th>
-                    {periods.map(period => <th key={period.period_number} className="p-2 font-bold">المحاضرة {period.period_number}<span className="block text-[11px] font-normal opacity-80" dir="ltr">{period.start_time} – {period.end_time}</span></th>)}
+                    {columns.map(period => <th key={period.period_number} className="p-2 font-bold">المحاضرة {period.period_number}<span className="block text-[11px] font-normal opacity-80" dir="ltr">{period.start_time} – {period.end_time}</span></th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {days.map(day => (
                     <tr key={day} className="border-t border-primary/10 align-top">
                       <th scope="row" className="p-3 text-[13px] font-bold text-text-dark">{dayLabel(day)}</th>
-                      {periods.map(period => (
+                      {columns.map(period => (
                         <td key={period.period_number} className="border-r border-primary/10 p-1.5">
                           {cellEntries(current.entries, activeLevel, day, period.period_number).map(entry => (
                             <div key={entry.timetable_entry_id} className="mb-1.5 rounded-[10px] bg-primary/[0.06] border border-primary/12 px-2 py-1.5">
@@ -169,6 +188,7 @@ export default function SchedulePage() {
                                 <button type="button" className="text-text-light hover:text-red-500" onClick={() => remove(entry)} aria-label={`حذف ${entry.course_name}`} title="حذف"><FaTimes /></button>
                               </div>
                               <div className="text-text-gray">{[entry.teacher_name ?? 'بلا مدرس', entry.room_label.split(' — ')[0]].join(' · ')}</div>
+                              {entry.start_time !== period.start_time && <div className="text-amber-700" dir="ltr">{entry.start_time} – {entry.end_time}</div>}
                               {(entry.group_label || entry.component_type === 'practical') && <div className="text-text-light">{[entry.component_type === 'practical' ? 'عملي' : null, entry.group_label].filter(Boolean).join(' · ')}</div>}
                             </div>
                           ))}
