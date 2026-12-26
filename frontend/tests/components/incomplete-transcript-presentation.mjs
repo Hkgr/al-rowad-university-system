@@ -43,3 +43,23 @@ test('real shared builder preserves symbols, zero, missing marks, withdrawal and
   assert.match(html, />0<\/td>/); assert.match(html, />—<\/td>/)
   assert.ok(!/INTERNAL_REASON|INTERNAL_REQUIREMENTS|INTERNAL_ACTOR/.test(html))
 })
+
+test('reviewed equivalences keep their mark, symbol and points with no invented breakdown in either transcript', async () => {
+  const { historicalAssessmentText } = await server.ssrLoadModule('/src/features/academic-record/lib/resultSymbols.js')
+  const { paginateExamTermPairs } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
+  const course = { registration_id: 1, course_name: 'مقرر اصطناعي', course_code: 'SYN-EQ', credit_hours: 3,
+    final_mark: 59, letter_grade: 'D+', grade_points: 1.75, result_status: { status_code: 'passed' },
+    assessment_summary: { kind: 'shared-reviewed-equivalence.v1', coursework_mark: null, examination_mark: null, source: 'PRIVATE' } }
+  assert.equal(historicalAssessmentText(course), 'معادلة')
+  assert.equal(historicalAssessmentText({ ...course, assessment_summary: { kind: 'shared-examination-approved-outcome.v2' } }), '')
+  const terms = [{ courses: [course] }]
+  const ordinary = await exportTranscriptPdf({ academicRecord: { student: {}, transcript: { terms } } })
+  const exam = paginateExamTermPairs({ terms, availableHeight: 100000, measure: () => 10 })
+  for (const html of [ordinary.pages.join(''), exam.join('')]) {
+    assert.match(html, /معادلة/)
+    assert.match(html, />59</)
+    assert.match(html, />D\+</)
+    assert.doesNotMatch(html, /PRIVATE|أعمال الفصل:|الامتحان النهائي:/)
+  }
+  assert.match(exam.join(''), />1\.75</)
+})

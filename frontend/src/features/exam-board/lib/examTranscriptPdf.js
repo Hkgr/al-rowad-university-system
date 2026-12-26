@@ -1,6 +1,6 @@
 import { escapeHtml, exportPagedHtmlToPdf, PDF_PAGE_CONFIGS } from '../../../utils/pdfExport'
 import { PdfPaginationError } from '../../../utils/pdfPagination'
-import { resultSymbol } from '../../academic-record/lib/resultSymbols'
+import { isReviewedEquivalence, resultSymbol } from '../../academic-record/lib/resultSymbols'
 import { arabicMarkWords, displayNumber, examSemesterLabel, examTermSummary, EXAM_TRANSCRIPT_TEMPLATE, pairExamTerms } from './examTranscriptModel'
 
 const GREEN = '#ccdfb5'
@@ -62,7 +62,7 @@ function courseRow(course, rowId) {
   const points = ['I', 'W'].includes(symbol) ? null : course.grade_points
   return '<tr class="exam-course" data-exam-course-id="' + text(rowId) + '">'
     + '<td>' + ltr(course.course_code) + '</td>'
-    + '<td class="exam-course-name">' + text(course.course_name) + '</td>'
+    + '<td class="exam-course-name">' + text(course.course_name) + (isReviewedEquivalence(course) ? ' (معادلة)' : '') + '</td>'
     + '<td>' + ltr(displayNumber(course.credit_hours)) + '</td>'
     + '<td>' + ltr(displayNumber(mark)) + '</td>'
     + '<td>' + ltr(displayNumber(points, 2)) + '</td>'

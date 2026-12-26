@@ -372,19 +372,30 @@ final class SharedMarkImport
      */
     public function recordTranscriptTotal(User $actor, array $intent, string $operation, string $reviewHash): array
     {
+        return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, SharedExaminationOutcome::TOTAL_SOURCE);
+    }
+
+    /** Existing empty registrations only. A transcript total receipt cannot authorize a credit equivalence. */
+    public function recordEquivalence(User $actor, array $intent, string $operation, string $reviewHash): array
+    {
+        return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, SharedExaminationOutcome::EQUIVALENCE_SOURCE);
+    }
+
+    private function recordReviewedRow(User $actor, array $intent, string $operation, string $reviewHash, string $contract): array
+    {
         $this->reset->authorize($actor);
         $context = $intent['context'] ?? [];
         $rid = $context['registration_id'] ?? null;
         $proof = $intent['secondary_supplement'] ?? [];
         if (DB::transactionLevel() < 1 || ! Str::isUuid($operation) || ! is_int($rid)
-            || ($proof['contract'] ?? null) !== SharedExaminationOutcome::TOTAL_SOURCE
+            || ($proof['contract'] ?? null) !== $contract
             || ($proof['review_hash'] ?? null) !== $reviewHash || ($proof['registration_id'] ?? null) !== $rid) {
             $this->fail('transcript_review_required');
         }
         $start = $this->receipts->find('shared_marks_start', $operation);
         $batch = $start['value'] ?? [];
         if (($start['actor_id'] ?? null) !== (int) $actor->getKey()
-            || ($batch['contract'] ?? null) !== SharedExaminationOutcome::TOTAL_SOURCE
+            || ($batch['contract'] ?? null) !== $contract
             || ($batch['review_hash'] ?? null) !== $reviewHash
             || ($batch['selection_hash'] ?? null) !== ($proof['approved_selection_hash'] ?? null)
             || ($batch['source_hash'] ?? null) !== ($proof['workbook_sha256'] ?? null)
@@ -462,6 +473,10 @@ final class SharedMarkImport
             $this->fail('result_status_missing');
         }
         $sourceEvidence = SharedExaminationOutcome::evidence($a, $bundleHash, $reviewHash, (int) $status);
+        if (($sourceEvidence['contract'] ?? null) === SharedExaminationOutcome::EQUIVALENCE
+            && ! SharedExaminationOutcome::validEquivalenceSource($sourceEvidence)) {
+            $this->fail('equivalence_evidence_invalid');
+        }
         $proposal = $this->workProposal($a, $student, $course, $r, $sourceEvidence);
         DB::table(HistoricalExamSchema::WORK)->insert(['work_item_id' => $work, 'operation_id' => $operation, 'action_id' => $action,
             'actor_user_id' => $actor->getKey(), 'student_id' => $c['student_id'], 'course_id' => $c['course_id'],

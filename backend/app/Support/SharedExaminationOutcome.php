@@ -27,16 +27,25 @@ final class SharedExaminationOutcome
 
     public const TOTAL_AUTHORITY = 'explicit-transcript-final-total-and-outcome.v1';
 
+    public const EQUIVALENCE = 'shared-reviewed-equivalence.v1';
+
+    public const EQUIVALENCE_SOURCE = 'reviewed-equivalence.source.v1';
+
+    public const EQUIVALENCE_AUTHORITY = 'explicit-equivalence-with-numeric-grade-and-plan-credits.v1';
+
     public static function evidence(array $intent, string $bundleHash, string $reviewHash, int $status): array
     {
         if (isset($intent['secondary_supplement'])) {
-            $aggregate = ($intent['secondary_supplement']['contract'] ?? null) === self::TOTAL_SOURCE;
-            $authority = $aggregate ? self::TOTAL_AUTHORITY : SharedMarkSupplementSource::AUTHORITY;
+            [$contract, $authority] = match ($intent['secondary_supplement']['contract'] ?? null) {
+                self::EQUIVALENCE_SOURCE => [self::EQUIVALENCE, self::EQUIVALENCE_AUTHORITY],
+                self::TOTAL_SOURCE => [self::TRANSCRIPT_TOTAL, self::TOTAL_AUTHORITY],
+                default => [self::SUPPLEMENT_CONTRACT, SharedMarkSupplementSource::AUTHORITY],
+            };
             $ordinary = $intent;
             unset($ordinary['secondary_supplement'], $ordinary['approved_authority_hash'], $ordinary['source_attempts']);
 
             return CompletionData::canonical(array_replace(self::evidence($ordinary, $bundleHash, $reviewHash, $status), [
-                'contract' => $aggregate ? self::TRANSCRIPT_TOTAL : self::SUPPLEMENT_CONTRACT,
+                'contract' => $contract,
                 'authority' => $authority, 'source_authority' => $authority, 'secondary_supplement' => $intent['secondary_supplement'],
             ]));
         }
@@ -58,9 +67,10 @@ final class SharedExaminationOutcome
     public static function valid(array $e, array $snapshot, array $offering): bool
     {
         $aggregate = ($e['contract'] ?? null) === self::TRANSCRIPT_TOTAL;
-        $supplement = $aggregate || ($e['contract'] ?? null) === self::SUPPLEMENT_CONTRACT;
-        $authority = $aggregate ? self::TOTAL_AUTHORITY : SharedMarkSupplementSource::AUTHORITY;
-        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT, self::SUPPLEMENT_CONTRACT, self::TRANSCRIPT_TOTAL], true)
+        $equivalence = ($e['contract'] ?? null) === self::EQUIVALENCE;
+        $supplement = $equivalence || $aggregate || ($e['contract'] ?? null) === self::SUPPLEMENT_CONTRACT;
+        $authority = $equivalence ? self::EQUIVALENCE_AUTHORITY : ($aggregate ? self::TOTAL_AUTHORITY : SharedMarkSupplementSource::AUTHORITY);
+        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT, self::SUPPLEMENT_CONTRACT, self::TRANSCRIPT_TOTAL, self::EQUIVALENCE], true)
             || ($e['authority'] ?? null) !== ($supplement ? $authority : self::AUTHORITY)
             || ($e['source_authority'] ?? null) !== ($supplement ? $authority : SharedExamWorkbookSource::AUTHORITY)
             || ($e['ordinary_policy_recalculation'] ?? null) !== false || ($e['activities_invented'] ?? null) !== false
@@ -69,10 +79,10 @@ final class SharedExaminationOutcome
             || count($snapshot['results'] ?? []) !== 1) {
             return false;
         }
-        if ($supplement && ! self::validSupplement($e, $aggregate)) {
+        if ($supplement && ! ($equivalence ? self::validEquivalenceSource($e) : self::validSupplement($e, $aggregate))) {
             return false;
         }
-        if ($aggregate && (($e['context']['registration_id'] ?? null) !== (int) ($snapshot['registration']['student_course_registration_id'] ?? 0)
+        if (($equivalence || $aggregate) && (($e['context']['registration_id'] ?? null) !== (int) ($snapshot['registration']['student_course_registration_id'] ?? 0)
             || ($e['secondary_supplement']['offering_id'] ?? null) !== (int) ($snapshot['registration']['course_offering_id'] ?? 0)
             || ($e['secondary_supplement']['offering_id'] ?? null) !== (int) ($offering['course_offering_id'] ?? 0))) {
             return false;
@@ -183,12 +193,13 @@ final class SharedExaminationOutcome
 
     public static function summary(array $e): array
     {
-        return ['kind' => self::CONTRACT, 'coursework_mark' => $e['coursework_cents'] === null ? null : $e['coursework_cents'] / 100,
+        return ['kind' => ($e['contract'] ?? null) === self::EQUIVALENCE ? self::EQUIVALENCE : self::CONTRACT,
+            'coursework_mark' => $e['coursework_cents'] === null ? null : $e['coursework_cents'] / 100,
             'coursework_max' => null, 'examination_mark' => $e['examination_cents'] === null ? null : $e['examination_cents'] / 100,
             'examination_max' => null]; // Source maxima are not invented as 40/60, and private provenance is excluded.
     }
 
-    private static function validSupplement(array $e, bool $aggregate): bool
+    private static function validSupplement(array $e, bool $aggregate, bool $equivalence = false): bool
     {
         $proof = $e['secondary_supplement'] ?? [];
         $cells = $proof['source_cells'] ?? [];
@@ -198,13 +209,14 @@ final class SharedExaminationOutcome
         $total = ExamProjection::cents($c('L'));
         $year = CompletionData::year($c('R'));
         $period = TranscriptStudyPeriod::fromOrdinal($c('D'));
-        if (($proof['contract'] ?? null) !== ($aggregate ? self::TOTAL_SOURCE : SharedMarkSupplementSource::CONTRACT)
-            || ! is_array($cells) || ! SharedMarkSupplementSource::ordinary($cells) || CompletionData::hash($cells) !== ($e['source_row_hash'] ?? null)
-            || $total === null || ($aggregate
-                ? ! self::validTranscriptTotal($e, $proof, $cells, $total)
-                : ($cw === null || $exam === null || $cw + $exam !== $total))
-            || $cw !== ($e['coursework_cents'] ?? null) || $exam !== ($e['examination_cents'] ?? null) || $total !== ($e['total_cents'] ?? null)
-            || SharedMarkSupplementSource::outcome($c('M')) !== ($e['canonical_outcome'] ?? null)
+        if (! is_array($cells) || CompletionData::hash($cells) !== ($e['source_row_hash'] ?? null)
+            || $total === null || $total !== ($e['total_cents'] ?? null)
+            || (! $equivalence && (($proof['contract'] ?? null) !== ($aggregate ? self::TOTAL_SOURCE : SharedMarkSupplementSource::CONTRACT)
+                || ! SharedMarkSupplementSource::ordinary($cells)
+                || ($aggregate ? ! self::validTranscriptTotal($e, $proof, $cells, $total)
+                    : ($cw === null || $exam === null || $cw + $exam !== $total))
+                || $cw !== ($e['coursework_cents'] ?? null) || $exam !== ($e['examination_cents'] ?? null)
+                || SharedMarkSupplementSource::outcome($c('M')) !== ($e['canonical_outcome'] ?? null)))
             || SharedMarkAuthority::number($c('H')) !== ($proof['student_number'] ?? null)
             || ($proof['student_id'] ?? null) !== ($e['context']['student_id'] ?? null)
             || ($proof['registration_id'] ?? null) !== ($e['context']['registration_id'] ?? null)
@@ -230,14 +242,89 @@ final class SharedExaminationOutcome
                 || SharedMarkAuthority::number($p['values']['I']['value'] ?? null) !== $proof['student_number']
                 || CompletionData::year($p['values']['B']['value'] ?? null) !== $year
                 || $primaryPeriod === null || $primaryPeriod['ordinal_term'] !== $period['ordinal_term']
-                || ExamProjection::cents($p['values']['R']['value'] ?? null) !== null
-                || ! SharedMarkSupplementSource::ordinary(['J' => $p['values']['K'] ?? [], 'L' => $p['values']['R'] ?? [], 'M' => $p['values']['S'] ?? []])) {
+                || (! $equivalence && (ExamProjection::cents($p['values']['R']['value'] ?? null) !== null
+                || ! SharedMarkSupplementSource::ordinary(['J' => $p['values']['K'] ?? [], 'L' => $p['values']['R'] ?? [], 'M' => $p['values']['S'] ?? []])))) {
                 return false;
             }
         }
         foreach ($e['target']['plan_references'] as $ref) {
             if (($ref['sheet'] ?? null) !== SharedExamWorkbookSource::PLAN_SHEET || ($ref['workbook_sha256'] ?? null) !== $proof['primary_source_sha256']
                 || ! is_int($ref['row'] ?? null) || $ref['row'] < 2) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Both workbooks must attest the same numeric transfer. Neither supplies a grade split. */
+    public static function validEquivalenceSource(array $e): bool
+    {
+        $proof = $e['secondary_supplement'] ?? [];
+        $cells = $proof['source_cells'] ?? [];
+        $v = fn ($key) => $cells[$key]['value'] ?? null;
+        $context = $e['context'] ?? [];
+        $target = $e['target'] ?? [];
+        $values = $e['source_values'] ?? [];
+        $ref = $e['source_reference'] ?? [];
+        $mark = $e['total_cents'] ?? null;
+        $code = SharedMarkAuthority::number($v('E'));
+        $plan = $proof['plan_evidence'] ?? [];
+        $link = $proof['approved_course'] ?? [];
+        if (($e['contract'] ?? null) !== self::EQUIVALENCE || ($proof['contract'] ?? null) !== self::EQUIVALENCE_SOURCE
+            || ($e['canonical_outcome'] ?? null) !== 'passed' || ! is_int($mark) || $mark < 5000 || $mark > 10000
+            || ! self::validSupplement($e, false, true)
+            || ($proof['review_hash'] ?? null) !== ($e['review_hash'] ?? null)
+            || ($proof['approved_selection_hash'] ?? null) !== ($e['bundle_hash'] ?? null)
+            || ($proof['source_row'] ?? null) !== ($ref['row'] ?? null)
+            || ($proof['workbook_sha256'] ?? null) !== ($ref['workbook_sha256'] ?? null)
+            || ($proof['registration_id'] ?? 0) <= 0 || ($proof['offering_id'] ?? 0) <= 0
+            || ($proof['student_id'] ?? 0) <= 0 || ($proof['student_number'] ?? '') === ''
+            || ($proof['academic_program_id'] ?? null) !== ($context['academic_program_id'] ?? null)
+            || ($target['course_id'] ?? null) !== ($context['course_id'] ?? null)
+            || ($link['course_id'] ?? null) !== ($target['course_id'] ?? null)
+            || ($link['expected']['course_id'] ?? null) !== ($target['course_id'] ?? null)
+            || ($link['expected']['course_code'] ?? null) !== ($target['course_code'] ?? null)
+            || ($link['credit_basis'] ?? null) !== 'source_plan'
+            || ($link['credit_hours'] ?? null) !== ($target['credit_hours'] ?? null)
+            || ($link['expected']['credit_hours'] ?? null) !== ($target['credit_hours'] ?? null)
+            || ! is_int($target['credit_hours'] ?? null) || $target['credit_hours'] <= 0
+            || CompletionData::hash($link['plan_references'] ?? []) !== CompletionData::hash($target['plan_references'])
+            || CompletionData::hash($target['plan_references']) !== CompletionData::hash([$plan['reference'] ?? null])
+            || CompletionData::hash($plan['values'] ?? []) !== ($plan['row_hash'] ?? null)
+            || $code === '' || $code !== SharedMarkAuthority::number($plan['values']['C']['value'] ?? null)
+            || ExamProjection::cents($plan['values']['G']['value'] ?? null) !== 100 * $target['credit_hours']
+            || ExamProjection::cents($v('G')) !== 100 * $target['credit_hours']
+            || CompletionData::text($v('J')) !== 'معادلة' || CompletionData::text($v('O')) !== 'معادلة'
+            || CompletionData::text($v('P')) !== '1' || CompletionData::text($v('Q')) !== ''
+            || ExamProjection::cents($v('K')) !== $mark
+            || CompletionData::text($v('M')) !== ($mark < 6000 ? 'ناجح شرطي' : 'ناجح')
+            || ($values['recorded_outcome_label'] ?? null) !== $v('M') || ($values['total'] ?? null) !== $v('L')
+            || ($values['examinations'] ?? null) !== []
+            || ! array_is_list($proof['primary_evidence'])) {
+            return false;
+        }
+        foreach (['coursework_cents' => 'coursework', 'examination_cents' => 'selected_examination_cache'] as $key => $field) {
+            if (! array_key_exists($key, $e) || $e[$key] !== null || ! array_key_exists($field, $values) || $values[$field] !== null) {
+                return false;
+            }
+        }
+        $seen = [];
+        foreach ($proof['primary_evidence'] as $i => $primary) {
+            $row = $primary['reference']['row'];
+            $cell = fn ($key) => $primary['values'][$key]['value'] ?? null;
+            $numbers = array_filter(array_map(fn ($key) => ExamProjection::cents($cell($key)), ['L', 'M', 'N', 'O', 'P']), fn ($n) => $n !== null);
+            if (isset($seen[$row]) || SharedMarkAuthority::number($cell('F')) !== $code) {
+                return false;
+            }
+            $seen[$row] = true;
+            if ($i === 0) {
+                if (CompletionData::text($cell('K')) !== 'معادلة' || CompletionData::text($cell('S')) !== 'ناجح'
+                    || ! $numbers || max($numbers) !== $mark || ExamProjection::cents($cell('Q')) !== $mark
+                    || ExamProjection::cents($cell('R')) !== $mark) {
+                    return false;
+                }
+            } elseif ($numbers || CompletionData::text($cell('K')) !== '-' || CompletionData::text($cell('R')) !== 'غير متقدم') {
                 return false;
             }
         }
@@ -319,9 +406,7 @@ final class SharedExaminationOutcome
         $cw = $type('coursework_cents');
         $exam = $type('examination_cents');
         $total = $j('total_cents');
-        $aggregate = '('.$j('contract')."='".self::TRANSCRIPT_TOTAL."' AND ".$j('authority')."='".self::TOTAL_AUTHORITY."'"
-            .' AND '.$j('source_authority')."='".self::TOTAL_AUTHORITY."' AND ".$j('secondary_supplement.contract')."='".self::TOTAL_SOURCE."'"
-            .' AND '.$j('source_reference.sheet')."='".SharedMarkSupplementSource::SHEET."'"
+        $binding = ' AND '.$j('source_reference.sheet')."='".SharedMarkSupplementSource::SHEET."'"
             .' AND '.$j('context.registration_id')."=$registration AND ".$j('secondary_supplement.registration_id')."=$registration"
             .' AND '.$j('secondary_supplement.student_id').'='.$j('context.student_id')
             .' AND '.$j('target.course_id').'='.$j('context.course_id')
@@ -329,13 +414,33 @@ final class SharedExaminationOutcome
             .' AND '.$j('bundle_hash').'='.$j('secondary_supplement.approved_selection_hash')
             .' AND '.$j('source_reference.workbook_sha256').'='.$j('secondary_supplement.workbook_sha256')
             .' AND '.$j('source_reference.row').'='.$j('secondary_supplement.source_row')
-            .' AND '.$type('total_cents')."='INTEGER' AND ($cw='NULL' OR $exam='NULL')"
+            .' AND '.$type('total_cents')."='INTEGER'";
+        $equivalence = '('.$j('contract')."='".self::EQUIVALENCE."' AND ".$j('authority')."='".self::EQUIVALENCE_AUTHORITY."'"
+            .' AND '.$j('source_authority')."='".self::EQUIVALENCE_AUTHORITY."' AND ".$j('secondary_supplement.contract')."='".self::EQUIVALENCE_SOURCE."'"
+            .$binding." AND $cw='NULL' AND $exam='NULL' AND $status='passed' AND $total>=5000"
+            .' AND '.$j('secondary_supplement.academic_program_id').'='.$j('context.academic_program_id')
+            .' AND '.$j('secondary_supplement.approved_course.course_id').'='.$j('context.course_id')
+            .' AND '.$j('secondary_supplement.approved_course.expected.course_code').'='.$j('target.course_code')
+            .' AND '.$j('secondary_supplement.source_cells.J.value')."='معادلة'"
+            .' AND '.$j('secondary_supplement.source_cells.O.value')."='معادلة'"
+            .' AND '.$j('secondary_supplement.primary_evidence[0].values.K.value')."='معادلة'"
+            .' AND CAST('.$j('secondary_supplement.source_cells.G.value').' AS DECIMAL(12,2))='.$j('target.credit_hours')
+            .' AND '.$j('target.credit_hours').'>0'
+            .' AND ROUND('.$j('secondary_supplement.source_cells.L.value')."*100)=$total"
+            .' AND ROUND('.$j('secondary_supplement.primary_evidence[0].values.R.value')."*100)=$total"
+            .' AND EXISTS(SELECT 1 FROM '.HistoricalExamSchema::CREDITS." hec WHERE hec.student_course_registration_id=$registration"
+            .' AND hec.revision=(SELECT MAX(latest_credit.revision) FROM '.HistoricalExamSchema::CREDITS." latest_credit WHERE latest_credit.student_course_registration_id=$registration)"
+            ." AND hec.basis='reviewed_shared_source_plan' AND hec.work_item_id=hso.work_item_id"
+            .' AND hec.credit_hours='.$j('target.credit_hours').' AND hec.source_hash='.$j('source_reference.workbook_sha256').'))';
+        $aggregate = '('.$j('contract')."='".self::TRANSCRIPT_TOTAL."' AND ".$j('authority')."='".self::TOTAL_AUTHORITY."'"
+            .' AND '.$j('source_authority')."='".self::TOTAL_AUTHORITY."' AND ".$j('secondary_supplement.contract')."='".self::TOTAL_SOURCE."'"
+            .$binding." AND ($cw='NULL' OR $exam='NULL')"
             ." AND ($cw='NULL' OR ($cw='INTEGER' AND ".$j('coursework_cents')."=$total))"
             ." AND ($exam='NULL' OR ($exam='INTEGER' AND ".$j('examination_cents')."=$total)))";
 
         return 'EXISTS (SELECT 1 FROM '.HistoricalExamSchema::OUTCOMES." hso WHERE hso.student_course_registration_id=$registration"
             .' AND hso.revision=(SELECT MAX(last_hso.revision) FROM '.HistoricalExamSchema::OUTCOMES." last_hso WHERE last_hso.student_course_registration_id=$registration)"
-            .' AND ('.$aggregate.' OR ('.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
+            .' AND ('.$equivalence.' OR '.$aggregate.' OR ('.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
             .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."') OR (".$j('contract')."='".self::SUPPLEMENT_CONTRACT."'"
             .' AND '.$j('authority')."='".SharedMarkSupplementSource::AUTHORITY."' AND ".$j('source_authority')."='".SharedMarkSupplementSource::AUTHORITY."'"
             .' AND '.$j('secondary_supplement.contract')."='".SharedMarkSupplementSource::CONTRACT."' AND ".$j('source_reference.sheet')."='".SharedMarkSupplementSource::SHEET."'"
@@ -346,7 +451,7 @@ final class SharedExaminationOutcome
             .' AND CAST('.$j('total_cents')." AS DECIMAL(12,0))=ROUND($final*100)"
             .' AND CAST('.$j('total_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'
             ." AND EXISTS(SELECT 1 FROM student_course_registrations hsr JOIN course_offerings hsoff ON hsoff.course_offering_id=hsr.course_offering_id WHERE hsr.student_course_registration_id=$registration"
-            .' AND ('.$j('contract')." <> '".self::TRANSCRIPT_TOTAL."' OR (hsr.course_offering_id=".$j('secondary_supplement.offering_id')
+            .' AND ('.$j('contract')." NOT IN ('".self::TRANSCRIPT_TOTAL."','".self::EQUIVALENCE."') OR (hsr.course_offering_id=".$j('secondary_supplement.offering_id')
             .' AND hsr.student_id='.$j('context.student_id').'))'
             .' AND hsoff.course_id=CAST('.$j('context.course_id').' AS DECIMAL(12,0))'
             .' AND hsoff.academic_program_id=CAST('.$j('context.academic_program_id').' AS DECIMAL(12,0))'
