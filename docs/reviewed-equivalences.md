@@ -1,0 +1,24 @@
+# Reviewed numeric course equivalences
+
+An examiner can review an equivalence with a numeric mark and plan credits. A workbook label alone never authorizes a result. The ordinary shared import, complete secondary attempt and transcript-total paths keep their existing rules. The internal `SharedMarkImport::recordEquivalence` entry point requires a separate `reviewed-equivalence.source.v1` start receipt and an existing empty registration. There is no new HTTP or general import action.
+
+## Evidence and grade semantics
+
+- A trusted operator checks both immutable workbook sources, the primary authority and the approved program-specific course link. The transcript sheet must carry both equivalence markers. Its two numeric copies of the mark must agree with the primary equivalence, the recorded maximum and the selected source value. A secondary non-attempt in the primary file can only be retained as evidence. Competing numeric rows block the operation.
+- The student number, academic year, ordinal term, offering, registration, credit hours and plan row must agree. Keep the source code separate from the target identity. The approved course evidence and the row digest bind any qualified code difference. Never substitute a course by name.
+- The numeric outcome is a pass, including the reviewed conditional pass. The official scale and best-attempt policy continue to apply. A copied total is never a separate examination or coursework mark. Theory and practice remain null. The mandatory legacy coursework cache retains its storage placeholder. No activity marks are created. The official transcript uses the recorded final mark and applicable credit evidence.
+- The outcome carries `shared-reviewed-equivalence.v1` in historical evidence. Only a public assessment summary with null parts is projected. The existing student and Exam Affairs course rows and both PDF builders display **معادلة** while preserving the numeric grade and letter. No student identity, raw workbook, row evidence or operator receipt is included in this repository.
+
+## Operation
+
+1. Deploy the reviewed backend and frontend together through normal release controls. No schema, role or dependency change is required. Keep the original read-only review and source directory intact, outside the web root.
+2. Run the separate private operator's `preflight` from the backend. It verifies checksums, authorization, the previous receipt chain and the exact live review and revision. Stop on any mismatch. Review the counts and take a verified backup before an authorized write.
+3. An explicit import reserves the operation UUID before writing. It rechecks the proposal under the catalog and academic locks and records one row digest per registration, result, credit evidence and audit history in the transaction. Existing results, component marks and approvals are protected. The import finishes pending approval.
+4. Use `check` for an uncertain import. Never issue another UUID, edit a receipt, reset marks or silently rebase. Investigate any missing or inconsistent receipt before continuing.
+5. Review a fresh `publication-preview` separately. Only fully covered rosters qualify. Approval requires the exact saved publication token and its own operation identity. Use `check-approval` after any uncertain approval. Pending offerings stay outside official grades and GPA.
+
+## Verification
+
+- PHP 8.4.14. The affected PHPUnit suite passed 322 tests and 5,818 assertions. The focused case checks an authorized code difference, a conditional pass of 59 with D+ and 1.75 points per credit, non-publication before approval, invalid evidence, receipt isolation and append-only protection.
+- An isolated MariaDB 10.11.18 rehearsal used synthetic workbooks, different review pins and 31 equivalences across four students. It used the fixture's reduced diagnostic columns and added missing academic plan read columns to the disposable fixture. Faults after four outcome inserts and two approval updates each restored the prior digest across eleven tables. Replay returned the same receipt. A changed intent, stale revision and second launch were rejected. After separate approval, the grade service exposed 22 equivalences with 66 synthetic credits and 194.25 weighted points. Nine stayed pending. These fixture figures describe only the rehearsal.
+- Node 24.11.0. Twenty transcript tests passed, including semantic HTML from both PDF builders. The existing references are `frontend/src/features/student-dashboard/pages/StudentTranscript.jsx` and `frontend/src/features/exam-board/pages/ExamStudentAcademicRecordPage.jsx`. Both reuse the existing course metadata slot. The Exam Affairs export places the marker next to the escaped course name. Synthetic server rendering and HTML checks do not establish browser layout or actual PDF download acceptance. Desktop and mobile screenshot comparison, live portal verification and opening a generated PDF remain pending.

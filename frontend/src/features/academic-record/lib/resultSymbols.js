@@ -1,6 +1,8 @@
 // Presentation only: no GPA, repeat selection, withdrawal, or deadline calculation.
 export const missingValue = value => value === null || value === undefined || value === '' ? '—' : String(value)
+export const isReviewedEquivalence = course => course?.assessment_summary?.kind === 'shared-reviewed-equivalence.v1'
 export function historicalAssessmentText(course) {
+  if (isReviewedEquivalence(course)) return 'معادلة'
   const summary = course?.assessment_summary
   if (summary?.kind !== 'historical-source-aggregates.v1') return ''
   return `أعمال الفصل: ${missingValue(summary.coursework_mark)} / 40 · الامتحان النهائي: ${missingValue(summary.examination_mark)} / 60`
