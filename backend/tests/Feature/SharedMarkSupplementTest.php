@@ -5,8 +5,11 @@ namespace Tests\Feature;
 use App\Exceptions\AcademicCatalogException;
 use App\Models\StudentCourseRegistration;
 use App\Services\AcademicCatalogTransaction;
+use App\Services\HistoricalExams\ExamProjection;
 use App\Services\StudentCompletion\CompletionData;
 use App\Services\StudentCompletion\CompletionFiles;
+use App\Services\StudentCompletion\CompletionReceipts;
+use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkPublication;
 use App\Services\TranscriptReplacement\SharedMarkSupplement;
 use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
@@ -18,6 +21,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\TranscriptReplacementFixture;
 
@@ -288,5 +292,102 @@ final class SharedMarkSupplementTest extends SharedMarkImportTest
         self::assertSame('BLOCKED', $r['status']);
         self::assertContains('registration_context_not_unique', $r['intents'][0]['blockers']);
         self::assertSame(1, DB::table('student_course_results')->count());
+    }
+
+    public static function transcriptTotals(): array
+    {
+        return [
+            'all parts absent, passing total' => ['-', '-', '67', 'ناجح', 'passed'],
+            'absent exam, explicit zero total' => ['-', null, '0', 'راسب', 'failed'],
+            'explicit exam zero' => ['-', '0', '0', 'راسب', 'failed'],
+            'coursework only' => ['12', '-', '12', 'راسب', 'failed'],
+        ];
+    }
+
+    #[DataProvider('transcriptTotals')]
+    public function test_historical_shared_replacement_reviewed_transcript_totals_preserve_nulls_and_require_a_separate_receipt(
+        ?string $cw, ?string $exam, string $total, string $label, string $status
+    ): void {
+        $f = $this->fixture();
+        [$review] = $this->review($f);
+        $actor = $f['p'][1];
+        $id = (string) Str::uuid();
+        $row = $review['intents'][0];
+        $proof = &$row['secondary_supplement'];
+        $proof['contract'] = SharedExaminationOutcome::TOTAL_SOURCE;
+        $proof['source_row'] = $row['source_reference']['row'];
+        $proof['workbook_sha256'] = $f['secondarySha'];
+        $proof['offering_id'] = 2;
+        $hash = $proof['review_hash'] = CompletionData::hash([$cw, $exam, $total, $label]);
+        foreach (['J' => $cw, 'K' => $exam, 'L' => $total, 'M' => $label] as $col => $part) {
+            $proof['source_cells'][$col] = ['value' => $part];
+        }
+        $row['source_row_hash'] = CompletionData::hash($proof['source_cells']);
+        $row['source_values'] = ['coursework' => $cw, 'examinations' => ['recorded_transcript' => $exam],
+            'selected_examination_cache' => $exam, 'total' => $total, 'outcome' => $label, 'recorded_outcome_label' => $label];
+        $row['coursework_cents'] = ExamProjection::cents($cw);
+        $row['examination_cents'] = ExamProjection::cents($exam);
+        $row['total_cents'] = ExamProjection::cents($total);
+        $row['outcome'] = $status;
+        $row['examination_evidence'] = SharedExaminationOutcome::inspectExamination($row['source_values'])['basis'];
+        $batch = ['contract' => SharedExaminationOutcome::TOTAL_SOURCE, 'review_hash' => $hash, 'source_hash' => $f['secondarySha'],
+            'selection_hash' => $proof['approved_selection_hash'], 'row_hashes' => [2 => CompletionData::hash($row)]];
+        $writer = app(SharedMarkImport::class);
+        $receipts = app(CompletionReceipts::class);
+        $before = DB::table('student_grade_components')->get()->toJson();
+        DB::table('grade_approvals')->insert(['course_offering_id' => 2, 'approval_status_id' => 2]);
+        $approvals = DB::table('grade_approvals')->get()->toJson();
+        foreach ([null, array_replace($batch, ['review_hash' => str_repeat('0', 64)])] as $wrong) {
+            try {
+                app(AcademicCatalogTransaction::class)->run(function () use ($writer, $receipts, $wrong, $actor, $id, $row, $hash) {
+                    if ($wrong) {
+                        $receipts->put($actor, 'shared_marks_start', $id, $wrong);
+                    }
+                    $writer->recordTranscriptTotal($actor, $row, $id, $hash);
+                });
+                self::fail('Unbound total accepted');
+            } catch (AcademicCatalogException $e) {
+                self::assertSame('shared_marks_transcript_receipt_mismatch', $e->errorCode);
+            }
+            self::assertNull($receipts->find('shared_marks_start', $id));
+        }
+        app(AcademicCatalogTransaction::class)->run(function () use ($writer, $receipts, $actor, $id, $batch, $row, $hash) {
+            $receipts->put($actor, 'shared_marks_start', $id, $batch);
+            $writer->recordTranscriptTotal($actor, $row, $id, $hash);
+        });
+        $registration = StudentCourseRegistration::findOrFail(2);
+        $summary = HistoricalOutcomeGuard::aggregateSummary($registration);
+        self::assertSame($row['coursework_cents'] === null ? null : (int) $cw, $summary['coursework_mark']);
+        self::assertSame($row['examination_cents'] === null ? null : (int) $exam, $summary['examination_mark']);
+        self::assertSame($before, DB::table('student_grade_components')->get()->toJson());
+        self::assertSame($approvals, DB::table('grade_approvals')->get()->toJson());
+        $snapshot = HistoricalOutcomeGuard::snapshot(2);
+        $offering = (array) DB::table('course_offerings')->where('course_offering_id', 2)->sole();
+        $stored = json_decode(HistoricalOutcomeGuard::forRegistration($registration)->after_values, true, flags: JSON_THROW_ON_ERROR);
+        $e = $stored['shared_source_outcome'];
+        self::assertTrue(SharedExaminationOutcome::valid($e, $snapshot, $offering));
+        self::assertSame($row['total_cents'], ExamProjection::cents($snapshot['results'][0]['final_mark']));
+        self::assertNull($snapshot['results'][0]['result_announced_at']);
+        $sql = SharedExaminationOutcome::eligibilitySql('r.student_course_registration_id', 'g.final_mark', 's.status_code');
+        self::assertSame($status, DB::table('student_course_registrations as r')
+            ->join('student_course_results as g', 'g.student_course_registration_id', '=', 'r.student_course_registration_id')
+            ->join('result_statuses as s', 's.result_status_id', '=', 'g.result_status_id')
+            ->where('r.student_course_registration_id', 2)->whereRaw($sql)->sole()->status_code);
+        foreach (['registration_id' => 99, 'source_row' => 88, 'review_hash' => str_repeat('0', 64),
+            'offering_id' => 1, 'contract' => SharedMarkSupplementSource::CONTRACT] as $field => $replacement) {
+            $changed = $e;
+            $changed['secondary_supplement'][$field] = $replacement;
+            self::assertFalse(SharedExaminationOutcome::valid($changed, $snapshot, $offering));
+        }
+        foreach (['L' => null, 'K' => '101', 'J' => 'I', 'M' => 'W', 'E' => 'OTHER'] as $col => $replacement) {
+            $changed = $e;
+            $changed['secondary_supplement']['source_cells'][$col]['value'] = $replacement;
+            $changed['source_row_hash'] = CompletionData::hash($changed['secondary_supplement']['source_cells']);
+            self::assertFalse(SharedExaminationOutcome::valid($changed, $snapshot, $offering));
+        }
+        $e['contract'] = SharedExaminationOutcome::SUPPLEMENT_CONTRACT;
+        $e['authority'] = $e['source_authority'] = SharedMarkSupplementSource::AUTHORITY;
+        $e['secondary_supplement']['contract'] = SharedMarkSupplementSource::CONTRACT;
+        self::assertFalse(SharedExaminationOutcome::valid($e, $snapshot, $offering));
     }
 }
