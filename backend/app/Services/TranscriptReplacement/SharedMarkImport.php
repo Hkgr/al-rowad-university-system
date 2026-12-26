@@ -366,6 +366,64 @@ final class SharedMarkImport
         return $this->record($actor, $bundleHash, $sourceHash, $intent, $operation, $reviewHash, $now);
     }
 
+    /**
+     * Internal to a locked, explicitly reviewed import. The start receipt commits
+     * to each exact row. This path never creates a student, registration or approval.
+     */
+    public function recordTranscriptTotal(User $actor, array $intent, string $operation, string $reviewHash): array
+    {
+        $this->reset->authorize($actor);
+        $context = $intent['context'] ?? [];
+        $rid = $context['registration_id'] ?? null;
+        $proof = $intent['secondary_supplement'] ?? [];
+        if (DB::transactionLevel() < 1 || ! Str::isUuid($operation) || ! is_int($rid)
+            || ($proof['contract'] ?? null) !== SharedExaminationOutcome::TOTAL_SOURCE
+            || ($proof['review_hash'] ?? null) !== $reviewHash || ($proof['registration_id'] ?? null) !== $rid) {
+            $this->fail('transcript_review_required');
+        }
+        $start = $this->receipts->find('shared_marks_start', $operation);
+        $batch = $start['value'] ?? [];
+        if (($start['actor_id'] ?? null) !== (int) $actor->getKey()
+            || ($batch['contract'] ?? null) !== SharedExaminationOutcome::TOTAL_SOURCE
+            || ($batch['review_hash'] ?? null) !== $reviewHash
+            || ($batch['selection_hash'] ?? null) !== ($proof['approved_selection_hash'] ?? null)
+            || ($batch['source_hash'] ?? null) !== ($proof['workbook_sha256'] ?? null)
+            || ($batch['row_hashes'][$rid] ?? null) !== CompletionData::hash($intent)) {
+            $this->fail('transcript_receipt_mismatch');
+        }
+        $row = StudentCourseRegistration::whereKey($rid)->lockForUpdate()->sole();
+        $student = Student::findOrFail($row->student_id);
+        $offer = CourseOffering::findOrFail($row->course_offering_id);
+        $course = Course::findOrFail($offer->course_id);
+        if ((int) $student->getKey() !== $context['student_id']
+            || SharedMarkAuthority::number($student->student_number) !== $proof['student_number']
+            || (int) $student->academic_program_id !== $context['academic_program_id']
+            || (int) $offer->getKey() !== $proof['offering_id'] || $offer->status !== 'closed'
+            || (int) $offer->academic_program_id !== $context['academic_program_id']
+            || (int) $offer->academic_year_id !== $context['academic_year_id'] || (int) $offer->semester_id !== $context['semester_id']
+            || (int) $course->getKey() !== $context['course_id'] || $course->course_code !== $intent['target']['course_code']
+            || (int) $course->credit_hours !== $intent['target']['credit_hours']
+            || $row->result_status_id !== null
+            || ! DB::table('registration_statuses')->where('registration_status_id', $row->registration_status_id)
+                ->whereIn('status_code', ['registered', 'completed'])->exists()
+            || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)->where('status_code', 'active')->exists()) {
+            $this->fail('transcript_target_changed');
+        }
+        $approvals = DB::table('grade_approvals')->join('approval_statuses', 'approval_statuses.approval_status_id', '=', 'grade_approvals.approval_status_id')
+            ->where('course_offering_id', $offer->getKey())->get(['approval_statuses.status_code', 'approval_statuses.is_active']);
+        if ($approvals->count() !== 1 || $approvals->sole()->status_code !== 'returned_for_correction' || ! $approvals->sole()->is_active) {
+            $this->fail('transcript_approval_changed');
+        }
+        HistoricalOutcomeGuard::assertOrdinaryWrite($rid);
+        foreach ([HistoricalExamSchema::WORK, HistoricalExamSchema::CREDITS] as $table) {
+            if (DB::table($table)->where('student_course_registration_id', $rid)->exists()) {
+                $this->fail('transcript_evidence_exists');
+            }
+        }
+
+        return $this->record($actor, $batch['selection_hash'], $batch['source_hash'], $intent, $operation, $reviewHash, now('UTC')->format('Y-m-d H:i:s'));
+    }
+
     private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now): array
     {
         $c = $a['context'];
