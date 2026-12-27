@@ -17,6 +17,7 @@ use App\Services\TranscriptReplacement\SharedMarkSupplement;
 use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
 use App\Services\TranscriptReplacement\TranscriptWorkbookSource;
 use App\Support\HistoricalOutcomeGuard;
+use App\Support\ReviewedTranscriptHistory;
 use App\Support\SharedExaminationOutcome;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
@@ -516,5 +517,136 @@ final class SharedMarkSupplementTest extends SharedMarkImportTest
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('historical_exam_evidence_append_only');
         DB::table('registration_credit_evidence')->where('student_course_registration_id', 2)->update(['credit_hours' => 4]);
+    }
+
+    public function test_historical_shared_replacement_inactive_history_preserves_dash_and_explicit_zero(): void
+    {
+        $this->recordHistory('deceased', '0', '-', '0', 'راسب');
+    }
+
+    public function test_historical_shared_replacement_inactive_history_keeps_conditional_pass_and_credits(): void
+    {
+        $this->recordHistory('frozen', '19', '31', '50', 'ناجح شرطي');
+    }
+
+    public function test_historical_shared_replacement_inactive_history_distinguishes_numeric_exam_zero(): void
+    {
+        $this->recordHistory('dismissed', '20', '0', '20', 'راسب');
+    }
+
+    private function recordHistory(string $state, string $cw, string $exam, string $total, string $label): void
+    {
+        $f = $this->fixture();
+        [$review] = $this->review($f);
+        $actor = $f['p'][1];
+        $id = (string) Str::uuid();
+        $row = $review['intents'][0];
+        $c = $row['context'];
+        $course = $f['authority']['rows'][3]['course'];
+        foreach (['students' => ['enrollment_date'], 'academic_years' => ['start_date', 'end_date']] as $table => $columns) {
+            foreach ($columns as $column) {
+                if (!Schema::hasColumn($table, $column)) {
+                    Schema::table($table, fn (Blueprint $t) => $t->date($column)->nullable());
+                }
+            }
+        }
+        DB::table('academic_years')->where('academic_year_id', 1)->update(['start_date' => '2025-09-01', 'end_date' => '2026-08-31']);
+        DB::table('student_statuses')->insert(['student_status_id' => 27, 'status_code' => $state]);
+        DB::table('students')->where('student_id', 2)->update(['student_status_id' => 27, 'enrollment_date' => '2025-12-01']);
+        DB::table('student_course_registrations')->where('student_course_registration_id', 2)->update(['registration_status_id' => 4]);
+        DB::table('grade_approvals')->insert(['course_offering_id' => 2, 'approval_status_id' => 2]);
+        $plan = ['C' => ['value' => 'OLD121'], 'G' => ['value' => '3']];
+        $cells = $row['secondary_supplement']['source_cells'];
+        foreach (['D' => '1', 'E' => 'OLD121', 'J' => $cw, 'K' => $exam, 'L' => $total, 'M' => $label] as $col => $part) {
+            $cells[$col] = ['value' => $part];
+        }
+        $planRow = $course['plan_references'][0]['row'];
+        $hash = CompletionData::hash(['separate reviewed history', $state, $cells]);
+        $binding = CompletionData::hash(['context' => $c, 'course_offering_id' => 2, 'registration_status' => 'completed',
+            'student_status' => $state, 'course' => $course['expected']]);
+        $proof = $c + ['contract' => ReviewedTranscriptHistory::SOURCE, 'decision' => ReviewedTranscriptHistory::AUTHORITY,
+            'preserve_status' => true, 'student_status' => $state, 'registration_status' => 'completed',
+            'student_number' => 'S2', 'offering_id' => 2, 'enrollment_date' => '2025-12-01', 'semester_order' => 1,
+            'existing_attempt_evidence_hash' => $binding, 'year' => '2025-2026', 'review_hash' => $hash,
+            'source_row' => 2, 'source_code' => 'OLD121', 'workbook_sha256' => $f['secondarySha'],
+            'approved_course' => $course, 'primary_source_sha256' => $row['target']['credit_source_sha256'],
+            'primary_authority_hash' => CompletionData::hash($f['authority']), 'approved_selection_hash' => CompletionData::hash($review),
+            'attempts' => [2 => ['cells' => $cells, 'row_hash' => CompletionData::hash($cells)]],
+            'plan_evidence' => [$planRow => ['cells' => $plan, 'row_hash' => CompletionData::hash($plan)]]];
+        $intent = ReviewedTranscriptHistory::intent($c, $proof);
+        $pin = ['contract' => ReviewedTranscriptHistory::SOURCE, 'review_hash' => $hash, 'source_hash' => $f['secondarySha'],
+            'selection_hash' => $proof['approved_selection_hash'], 'row_hashes' => [2 => CompletionData::hash($intent)],
+            'reviewed_attempts' => [2 => $binding], 'operator_decision' => ReviewedTranscriptHistory::AUTHORITY, 'preserve_status' => true];
+        $writer = app(SharedMarkImport::class);
+        $receipts = app(CompletionReceipts::class);
+        $write = function ($method, $batch, $item) use ($writer, $receipts, $actor, $id, $hash) {
+            app(AcademicCatalogTransaction::class)->run(function () use ($method, $batch, $item, $writer, $receipts, $actor, $id, $hash) {
+                $receipts->put($actor, 'shared_marks_start', $id, $batch);
+                $writer->$method($actor, $item, $id, $hash);
+            });
+        };
+        $before = DB::table('students')->get()->toJson();
+        $components = DB::table('student_grade_components')->get()->toJson();
+        $history = DB::table('historical_exam_outcomes')->get()->toJson();
+        foreach ([
+            ['recordTranscriptTotal', $pin, $intent, 'transcript_review_required'],
+            ['recordHistoricalTranscript', array_replace($pin, ['preserve_status' => false]), $intent, 'historical_transcript_evidence_invalid'],
+            ['recordHistoricalTranscript', $pin, array_replace($intent, ['total_cents' => 8000]), 'transcript_receipt_mismatch'],
+        ] as [$method, $batch, $item, $reason]) {
+            try {
+                $write($method, $batch, $item);
+                self::fail('Unreviewed history accepted');
+            } catch (AcademicCatalogException $exception) {
+                self::assertSame('shared_marks_'.$reason, $exception->errorCode);
+            }
+            self::assertNull($receipts->find('shared_marks_start', $id));
+        }
+        DB::table('students')->where('student_id', 2)->update(['student_status_id' => 1]);
+        try {
+            $write('recordHistoricalTranscript', $pin, $intent);
+            self::fail('Status drift must block a historical write');
+        } catch (AcademicCatalogException $exception) {
+            self::assertSame('shared_marks_transcript_target_changed', $exception->errorCode);
+        }
+        DB::table('students')->where('student_id', 2)->update(['student_status_id' => 27]);
+        self::assertSame($history, DB::table('historical_exam_outcomes')->get()->toJson());
+        $write('recordHistoricalTranscript', $pin, $intent);
+        $student = Student::findOrFail(2);
+        $registration = StudentCourseRegistration::findOrFail(2);
+        self::assertSame($before, DB::table('students')->get()->toJson());
+        self::assertSame(4, (int) $registration->registration_status_id);
+        self::assertSame($components, DB::table('student_grade_components')->get()->toJson());
+        self::assertSame(2, DB::table('student_course_registrations')->count());
+        $snapshot = HistoricalOutcomeGuard::snapshot(2);
+        self::assertNull($snapshot['results'][0]['result_announced_at']);
+        $offering = (array) DB::table('course_offerings')->where('course_offering_id', 2)->sole();
+        $stored = json_decode(HistoricalOutcomeGuard::forRegistration($registration)->after_values, true, flags: JSON_THROW_ON_ERROR);
+        $e = $stored['shared_source_outcome'];
+        self::assertTrue(SharedExaminationOutcome::valid($e, $snapshot, $offering));
+        foreach (['student_status' => $state === 'deceased' ? 'frozen' : 'deceased', 'registration_id' => 3,
+            'course_id' => -1, 'existing_attempt_evidence_hash' => str_repeat('e', 64), 'enrollment_date' => null, 'source_code' => 'BAD', 'year' => '2026-2027',
+            'preserve_status' => false, 'decision' => 'ordinary'] as $field => $changed) {
+            $bad = $e;
+            $bad['secondary_supplement'][$field] = $changed;
+            self::assertFalse(SharedExaminationOutcome::valid($bad, $snapshot, $offering));
+        }
+        $bad = $e;
+        $bad['secondary_supplement']['attempts'][3] = $proof['attempts'][2];
+        self::assertFalse(SharedExaminationOutcome::valid($bad, $snapshot, $offering));
+        $bad = $e;
+        $bad['examination_cents'] = $exam === '-' ? 0 : null;
+        self::assertFalse(SharedExaminationOutcome::valid($bad, $snapshot, $offering));
+        $grades = app(GradeService::class);
+        self::assertSame([], $grades->getTranscript($student)['terms']);
+        self::assertSame(0, $grades->calculateGpa($student, 1, 1)['total_included_credit_hours']);
+        DB::table('grade_approvals')->where('course_offering_id', 2)->update(['approval_status_id' => 1]);
+        $transcript = $grades->getTranscript($student);
+        $entry = $transcript['terms'][0]['courses'][0];
+        self::assertSame((float) $total, $entry['final_mark']);
+        self::assertSame($exam === '-' ? null : (int) $exam, $entry['assessment_summary']['examination_mark']);
+        self::assertSame($label === 'راسب' ? 0 : 3, $transcript['summary']['total_passed_credit_hours']);
+        self::assertSame(3, $grades->calculateGpa($student, 1, 1)['total_included_credit_hours']);
+        self::assertStringNotContainsString('student_status', json_encode($entry));
+        self::assertStringNotContainsString('secondary_supplement', json_encode($entry));
     }
 }
