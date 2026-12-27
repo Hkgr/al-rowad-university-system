@@ -17,6 +17,7 @@ use App\Services\TranscriptReplacement\SharedMarkSupplement;
 use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
 use App\Services\TranscriptReplacement\TranscriptWorkbookSource;
 use App\Support\HistoricalOutcomeGuard;
+use App\Support\ReviewedSupplementaryTotal;
 use App\Support\ReviewedTranscriptHistory;
 use App\Support\SharedExaminationOutcome;
 use Illuminate\Database\QueryException;
@@ -648,5 +649,149 @@ final class SharedMarkSupplementTest extends SharedMarkImportTest
         self::assertSame(3, $grades->calculateGpa($student, 1, 1)['total_included_credit_hours']);
         self::assertStringNotContainsString('student_status', json_encode($entry));
         self::assertStringNotContainsString('secondary_supplement', json_encode($entry));
+    }
+
+    public static function supplementaryCases(): array
+    {
+        return [['12', '38', 'راسب'], ['32', '45', 'راسب'], ['16', '58', 'ناجح شرطي']];
+    }
+
+    #[DataProvider('supplementaryCases')]
+    public function test_historical_shared_replacement_reviewed_supplementary_total_retains_the_ordinary_exam_without_inventing_coursework(
+        string $ordinary, string $total, string $label
+    ): void {
+        $f = $this->fixture();
+        [$review] = $this->review($f);
+        $actor = $f['p'][1];
+        $id = (string) Str::uuid();
+        $row = $review['intents'][0];
+        $c = $row['context'];
+        $course = $f['authority']['rows'][3]['course'];
+        $cells = $row['secondary_supplement']['source_cells'];
+        $primary = $row['secondary_supplement']['primary_evidence'][0];
+        $code = $course['expected']['course_code'];
+        foreach (['E' => $code, 'J' => '-', 'K' => $ordinary, 'L' => $total, 'M' => $label,
+            'O' => 'T', 'P' => '1', 'Q' => 'تكميلي'] as $col => $part) {
+            $cells[$col] = ['value' => $part];
+        }
+        foreach (['F' => $code, 'G' => '3', 'L' => $ordinary, 'M' => $total, 'Q' => $total,
+            'R' => 'غير متقدم ', 'S' => 'ناجح'] as $col => $part) {
+            $primary['values'][$col] = ['value' => $part];
+        }
+        $primary['row_hash'] = CompletionData::hash($primary['values']);
+        $plan = ['C' => ['value' => $code], 'G' => ['value' => '3']];
+        $hash = CompletionData::hash(['separate supplementary review', $cells, $primary]);
+        $binding = CompletionData::hash(['context' => $c, 'course_offering_id' => 2, 'registration_status' => 'registered',
+            'student_status' => 'active', 'course' => $course['expected']]);
+        $proof = $c + ['contract' => ReviewedSupplementaryTotal::SOURCE, 'decision' => ReviewedSupplementaryTotal::AUTHORITY,
+            'student_status' => 'active', 'registration_status' => 'registered', 'student_number' => 'S2',
+            'offering_id' => 2, 'semester_order' => 1, 'existing_attempt_evidence_hash' => $binding, 'year' => '2025-2026',
+            'review_hash' => $hash, 'source_row' => 2, 'workbook_sha256' => $f['secondarySha'],
+            'approved_course' => $course, 'primary_source_sha256' => $row['target']['credit_source_sha256'],
+            'primary_authority_hash' => CompletionData::hash($f['authority']), 'approved_selection_hash' => CompletionData::hash($review),
+            'source_cells' => $cells, 'primary_evidence' => $primary,
+            'plan_evidence' => ['values' => $plan, 'row_hash' => CompletionData::hash($plan), 'reference' => $course['plan_references'][0]]];
+        $intent = ReviewedSupplementaryTotal::intent($c, $proof);
+        $pin = ['contract' => ReviewedSupplementaryTotal::SOURCE, 'review_hash' => $hash, 'source_hash' => $f['secondarySha'],
+            'selection_hash' => $proof['approved_selection_hash'], 'row_hashes' => [2 => CompletionData::hash($intent)],
+            'primary_source_hash' => $proof['primary_source_sha256'], 'primary_authority_hash' => $proof['primary_authority_hash'],
+            'reviewed_attempts' => [2 => $binding], 'operator_decision' => ReviewedSupplementaryTotal::AUTHORITY];
+        $writer = app(SharedMarkImport::class);
+        $receipts = app(CompletionReceipts::class);
+        $write = function ($method, $batch, $item) use ($writer, $receipts, $actor, $id, $hash) {
+            app(AcademicCatalogTransaction::class)->run(function () use ($method, $batch, $item, $writer, $receipts, $actor, $id, $hash) {
+                $receipts->put($actor, 'shared_marks_start', $id, $batch);
+                $writer->$method($actor, $item, $id, $hash);
+            });
+        };
+        DB::table('grade_approvals')->insert(['course_offering_id' => 2, 'approval_status_id' => 2]);
+        $components = DB::table('student_grade_components')->get()->toJson();
+        $students = DB::table('students')->get()->toJson();
+        $method = 'recordSupplementaryTranscript';
+        foreach ([
+            ['recordTranscriptTotal', $pin, $intent, 'transcript_review_required'],
+            [$method, array_replace($pin, ['operator_decision' => 'ordinary']), $intent, 'supplementary_transcript_evidence_invalid'],
+            [$method, $pin, array_replace($intent, ['total_cents' => 8000]), 'transcript_receipt_mismatch'],
+            [$method, array_replace($pin, ['reviewed_attempts' => []]), $intent, 'supplementary_transcript_evidence_invalid'],
+        ] as [$path, $batch, $item, $reason]) {
+            try {
+                $write($path, $batch, $item);
+                self::fail('Unreviewed source accepted');
+            } catch (AcademicCatalogException $exception) {
+                self::assertSame('shared_marks_'.$reason, $exception->errorCode);
+            }
+            self::assertNull($receipts->find('shared_marks_start', $id));
+        }
+        foreach (['I' => 'S1', 'K' => '0', 'L' => '10', 'M' => '40', 'N' => '61', 'Q' => '40',
+            'R' => '43', 'E' => '1', 'F' => 'OTHER', 'G' => '4'] as $col => $value) {
+            $bad = $proof;
+            $bad['primary_evidence']['values'][$col]['value'] = $value;
+            $bad['primary_evidence']['row_hash'] = CompletionData::hash($bad['primary_evidence']['values']);
+            $e = SharedExaminationOutcome::evidence(ReviewedSupplementaryTotal::intent($c, $bad), $pin['selection_hash'], $hash, 1);
+            self::assertFalse(ReviewedSupplementaryTotal::valid($e), $col);
+        }
+        DB::table('student_statuses')->insert(['student_status_id' => 28, 'status_code' => 'frozen']);
+        foreach ([
+            ['students', 'student_id', 'student_status_id', 28, 'transcript_target_changed'],
+            ['student_course_registrations', 'student_course_registration_id', 'registration_status_id', 4, 'transcript_target_changed'],
+            ['grade_approvals', 'course_offering_id', 'approval_status_id', 1, 'transcript_approval_changed'],
+        ] as [$table, $key, $field, $change, $reason]) {
+            $query = DB::table($table)->where($key, 2);
+            $previous = $query->value($field);
+            $query->update([$field => $change]);
+            try {
+                $write($method, $pin, $intent);
+                self::fail('Context changed after review');
+            } catch (AcademicCatalogException $exception) {
+                self::assertSame('shared_marks_'.$reason, $exception->errorCode);
+            } finally {
+                $query->update([$field => $previous]);
+            }
+            self::assertNull($receipts->find('shared_marks_start', $id));
+            self::assertFalse(DB::table('student_course_results')->where('student_course_registration_id', 2)->exists());
+        }
+        $write($method, $pin, $intent);
+        $student = Student::findOrFail(2);
+        $registration = StudentCourseRegistration::findOrFail(2);
+        self::assertSame($students, DB::table('students')->get()->toJson());
+        self::assertSame($components, DB::table('student_grade_components')->get()->toJson());
+        self::assertSame(2, DB::table('student_course_registrations')->count());
+        $snapshot = HistoricalOutcomeGuard::snapshot(2);
+        self::assertNull($snapshot['results'][0]['result_announced_at']);
+        $offering = (array) DB::table('course_offerings')->where('course_offering_id', 2)->sole();
+        $stored = json_decode(HistoricalOutcomeGuard::forRegistration($registration)->after_values, true, flags: JSON_THROW_ON_ERROR);
+        $e = $stored['shared_source_outcome'];
+        self::assertTrue(SharedExaminationOutcome::valid($e, $snapshot, $offering));
+        foreach (['registration_id' => 1, 'student_id' => 1, 'year' => '2026-2027', 'offering_id' => 1,
+            'student_status' => 'dismissed', 'review_hash' => str_repeat('b', 64)] as $field => $value) {
+            $bad = $e;
+            $bad['secondary_supplement'][$field] = $value;
+            self::assertFalse(SharedExaminationOutcome::valid($bad, $snapshot, $offering));
+        }
+        $sql = SharedExaminationOutcome::eligibilitySql('r.student_course_registration_id', 'g.final_mark', 's.status_code');
+        $eligible = DB::table('student_course_registrations as r')
+            ->join('student_course_results as g', 'g.student_course_registration_id', '=', 'r.student_course_registration_id')
+            ->join('result_statuses as s', 's.result_status_id', '=', 'g.result_status_id')
+            ->where('r.student_course_registration_id', 2)->whereRaw($sql);
+        self::assertSame($label === 'راسب' ? 'failed' : 'passed', $eligible->sole()->status_code);
+        $grades = app(GradeService::class);
+        self::assertSame([], $grades->getTranscript($student)['terms']);
+        self::assertSame(0, $grades->calculateGpa($student, 1, 1)['total_included_credit_hours']);
+        DB::table('grade_approvals')->where('course_offering_id', 2)->update(['approval_status_id' => 1]);
+        $transcript = $grades->getTranscript($student);
+        $entry = $transcript['terms'][0]['courses'][0];
+        self::assertSame((float) $total, $entry['final_mark']);
+        self::assertSame((int) $ordinary, $entry['assessment_summary']['examination_mark']);
+        self::assertNull($entry['assessment_summary']['coursework_mark']);
+        self::assertSame($label === 'راسب' ? 0 : 3, $transcript['summary']['total_passed_credit_hours']);
+        self::assertSame(3, $grades->calculateGpa($student, 1, 1)['total_included_credit_hours']);
+        self::assertStringNotContainsString('secondary_supplement', json_encode($entry));
+        $bad = $stored;
+        $bad['shared_source_outcome']['secondary_supplement']['source_cells']['Q']['value'] = '';
+        // Exercise the SQL gate on a corrupt read projection without touching append-only evidence.
+        $corrupt = str_replace('hso.after_values',
+            "json_set(hso.after_values, '$.shared_source_outcome.secondary_supplement.source_cells.Q.value', '')", $sql);
+        self::assertFalse((clone $eligible)->whereRaw($corrupt)->exists());
+        self::assertFalse(SharedExaminationOutcome::valid($bad['shared_source_outcome'], $snapshot, $offering));
     }
 }

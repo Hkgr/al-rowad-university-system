@@ -24,6 +24,7 @@ use App\Services\StudentCompletion\CompletionReceipts;
 use App\Support\HistoricalExamSchema;
 use App\Support\HistoricalOutcomeGuard;
 use App\Support\IncompleteOutcomeGuard;
+use App\Support\ReviewedSupplementaryTotal;
 use App\Support\ReviewedTranscriptHistory;
 use App\Support\SharedExaminationOutcome;
 use App\Support\SupplementaryExamTargetGuard;
@@ -390,6 +391,38 @@ final class SharedMarkImport
         return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, ReviewedTranscriptHistory::SOURCE);
     }
 
+    /** Only the reviewed source exception. This never registers or schedules a supplementary exam. */
+    public function recordSupplementaryTranscript(User $actor, array $intent, string $operation, string $reviewHash): array
+    {
+        return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, ReviewedSupplementaryTotal::SOURCE);
+    }
+
+    private function assertSupplementaryTarget(User $actor, array $intent, array $batch): void
+    {
+        $p = $intent['secondary_supplement'];
+        $c = $intent['context'];
+        if (($batch['operator_decision'] ?? null) !== ReviewedSupplementaryTotal::AUTHORITY
+            || ($batch['reviewed_attempts'][$c['registration_id']] ?? null) !== ($p['existing_attempt_evidence_hash'] ?? null)
+            || ($batch['primary_source_hash'] ?? null) !== ($p['primary_source_sha256'] ?? null)
+            || ($batch['primary_authority_hash'] ?? null) !== ($p['primary_authority_hash'] ?? null)
+            || !ReviewedSupplementaryTotal::valid(SharedExaminationOutcome::evidence(
+                $intent, $batch['selection_hash'], $batch['review_hash'], 1
+            ))) {
+            $this->fail('supplementary_transcript_evidence_invalid');
+        }
+
+        $student = Student::whereKey($c['student_id'])->lockForUpdate()->sole();
+        $course = Course::whereKey($c['course_id'])->lockForUpdate()->sole();
+        $year = DB::table('academic_years')->where('academic_year_id', $c['academic_year_id'])->value('year_name');
+        $semester = DB::table('semesters')->where('semester_id', $c['semester_id'])->value('semester_order');
+        if ($year !== $p['year'] || (int) $semester !== $p['semester_order']
+            || DB::table('students')->where('student_number', $student->student_number)->count() !== 1
+            || CompletionData::hash(SharedMarkAuthority::course($course->getAttributes())) !== CompletionData::hash($p['approved_course']['expected'])) {
+            $this->fail('supplementary_transcript_context_changed');
+        }
+        $this->assertExistingAttemptScope($actor, $c, $p['offering_id'], true);
+    }
+
     private function assertHistoricalTarget(User $actor, array $intent, array $batch): void
     {
         $p = $intent['secondary_supplement'];
@@ -421,15 +454,21 @@ final class SharedMarkImport
             $this->fail('historical_transcript_context_changed');
         }
 
+        $this->assertExistingAttemptScope($actor, $c, $p['offering_id'], false);
+    }
+
+    private function assertExistingAttemptScope(User $actor, array $c, int $offeringId, bool $supplementary): void
+    {
         $scope = $this->contexts->manualRecordingBatchForRoot($actor, [$c]);
         // Existing attempts have no new registration context. Keep the actual scope and uniqueness checks.
-        if ($scope['errors'] || !$scope['students']->has($c['student_id']) || !$scope['courses']->has($c['course_id'])
+        if ($scope['errors'] || ($supplementary && $scope['contexts'] !== [])
+            || !$scope['students']->has($c['student_id']) || !$scope['courses']->has($c['course_id'])
             || DB::table('student_course_registrations as r')->join('course_offerings as o', 'r.course_offering_id', '=', 'o.course_offering_id')
                 ->where('r.student_id', $c['student_id'])->where('o.course_id', $c['course_id'])
                 ->where('o.academic_year_id', $c['academic_year_id'])->where('o.semester_id', $c['semester_id'])->count() !== 1) {
-            $this->fail('historical_transcript_scope_changed');
+            $this->fail($supplementary ? 'supplementary_transcript_scope_changed' : 'historical_transcript_scope_changed');
         }
-        SupplementaryExamTargetGuard::assertCourseOfferingConfigurationsReadable([$p['offering_id']]);
+        SupplementaryExamTargetGuard::assertCourseOfferingConfigurationsReadable([$offeringId]);
     }
 
     private function recordReviewedRow(User $actor, array $intent, string $operation, string $reviewHash, string $contract): array
@@ -454,7 +493,10 @@ final class SharedMarkImport
             $this->fail('transcript_receipt_mismatch');
         }
         $history = $contract === ReviewedTranscriptHistory::SOURCE;
-        if ($history) {
+        $supplementary = $contract === ReviewedSupplementaryTotal::SOURCE;
+        if ($supplementary) {
+            $this->assertSupplementaryTarget($actor, $intent, $batch);
+        } elseif ($history) {
             $this->assertHistoricalTarget($actor, $intent, $batch);
         }
         $row = StudentCourseRegistration::whereKey($rid)->lockForUpdate()->sole();
@@ -471,7 +513,7 @@ final class SharedMarkImport
             || (int) $course->credit_hours !== $intent['target']['credit_hours']
             || $row->result_status_id !== null
             || ! DB::table('registration_statuses')->where('registration_status_id', $row->registration_status_id)
-                ->whereIn('status_code', $history ? ['completed'] : ['registered', 'completed'])->exists()
+                ->whereIn('status_code', $history ? ['completed'] : ($supplementary ? ['registered'] : ['registered', 'completed']))->exists()
             || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)
                 ->where('status_code', $history ? $proof['student_status'] : 'active')->exists()) {
             $this->fail('transcript_target_changed');
