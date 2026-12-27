@@ -24,6 +24,7 @@ use App\Services\StudentCompletion\CompletionReceipts;
 use App\Support\HistoricalExamSchema;
 use App\Support\HistoricalOutcomeGuard;
 use App\Support\IncompleteOutcomeGuard;
+use App\Support\ReviewedTranscriptHistory;
 use App\Support\SharedExaminationOutcome;
 use App\Support\SupplementaryExamTargetGuard;
 use App\Support\TransactionSchemaProof;
@@ -381,6 +382,54 @@ final class SharedMarkImport
         return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, SharedExaminationOutcome::EQUIVALENCE_SOURCE);
     }
 
+    /** Internal, after catalog-first locking and a fresh review of the exact existing attempts. */
+    public function recordHistoricalTranscript(User $actor, array $intent, string $operation, string $reviewHash): array
+    {
+        return $this->recordReviewedRow($actor, $intent, $operation, $reviewHash, ReviewedTranscriptHistory::SOURCE);
+    }
+
+    private function assertHistoricalTarget(User $actor, array $intent, array $batch): void
+    {
+        $p = $intent['secondary_supplement'];
+        $c = $intent['context'];
+        $rid = $c['registration_id'];
+        if (($batch['operator_decision'] ?? null) !== ReviewedTranscriptHistory::AUTHORITY
+            || ($batch['preserve_status'] ?? null) !== true
+            || ($batch['reviewed_attempts'][$rid] ?? null) !== ($p['existing_attempt_evidence_hash'] ?? null)
+            || !in_array($p['student_status'] ?? null, ReviewedTranscriptHistory::STATES, true)
+            || !ReviewedTranscriptHistory::valid(SharedExaminationOutcome::evidence(
+                $intent, $batch['selection_hash'], $batch['review_hash'], 1
+            ))) {
+            $this->fail('historical_transcript_evidence_invalid');
+        }
+
+        $student = Student::whereKey($c['student_id'])->lockForUpdate()->sole();
+        $course = Course::whereKey($c['course_id'])->lockForUpdate()->sole();
+        $year = DB::table('academic_years')->where('academic_year_id', $c['academic_year_id'])->first();
+        $semester = DB::table('semesters')->where('semester_id', $c['semester_id'])->value('semester_order');
+        $enrolled = $student->getRawOriginal('enrollment_date');
+        $attemptHash = CompletionData::hash(['context' => $c, 'course_offering_id' => $p['offering_id'],
+            'registration_status' => 'completed', 'student_status' => $p['student_status'],
+            'course' => SharedMarkAuthority::course($course->getAttributes())]);
+        if (!$year || $year->year_name !== $p['year'] || (int) $semester !== $p['semester_order']
+            || !$enrolled || $enrolled !== ($p['enrollment_date'] ?? null) || !$year->start_date || !$year->end_date
+            || $enrolled < $year->start_date || $enrolled > $year->end_date
+            || $attemptHash !== $p['existing_attempt_evidence_hash']
+            || CompletionData::hash(SharedMarkAuthority::course($course->getAttributes())) !== CompletionData::hash($p['approved_course']['expected'])) {
+            $this->fail('historical_transcript_context_changed');
+        }
+
+        $scope = $this->contexts->manualRecordingBatchForRoot($actor, [$c]);
+        // Existing attempts have no new registration context. Keep the actual scope and uniqueness checks.
+        if ($scope['errors'] || !$scope['students']->has($c['student_id']) || !$scope['courses']->has($c['course_id'])
+            || DB::table('student_course_registrations as r')->join('course_offerings as o', 'r.course_offering_id', '=', 'o.course_offering_id')
+                ->where('r.student_id', $c['student_id'])->where('o.course_id', $c['course_id'])
+                ->where('o.academic_year_id', $c['academic_year_id'])->where('o.semester_id', $c['semester_id'])->count() !== 1) {
+            $this->fail('historical_transcript_scope_changed');
+        }
+        SupplementaryExamTargetGuard::assertCourseOfferingConfigurationsReadable([$p['offering_id']]);
+    }
+
     private function recordReviewedRow(User $actor, array $intent, string $operation, string $reviewHash, string $contract): array
     {
         $this->reset->authorize($actor);
@@ -402,6 +451,10 @@ final class SharedMarkImport
             || ($batch['row_hashes'][$rid] ?? null) !== CompletionData::hash($intent)) {
             $this->fail('transcript_receipt_mismatch');
         }
+        $history = $contract === ReviewedTranscriptHistory::SOURCE;
+        if ($history) {
+            $this->assertHistoricalTarget($actor, $intent, $batch);
+        }
         $row = StudentCourseRegistration::whereKey($rid)->lockForUpdate()->sole();
         $student = Student::findOrFail($row->student_id);
         $offer = CourseOffering::findOrFail($row->course_offering_id);
@@ -416,8 +469,9 @@ final class SharedMarkImport
             || (int) $course->credit_hours !== $intent['target']['credit_hours']
             || $row->result_status_id !== null
             || ! DB::table('registration_statuses')->where('registration_status_id', $row->registration_status_id)
-                ->whereIn('status_code', ['registered', 'completed'])->exists()
-            || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)->where('status_code', 'active')->exists()) {
+                ->whereIn('status_code', $history ? ['completed'] : ['registered', 'completed'])->exists()
+            || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)
+                ->where('status_code', $history ? $proof['student_status'] : 'active')->exists()) {
             $this->fail('transcript_target_changed');
         }
         $approvals = DB::table('grade_approvals')->join('approval_statuses', 'approval_statuses.approval_status_id', '=', 'grade_approvals.approval_status_id')
