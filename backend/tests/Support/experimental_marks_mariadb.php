@@ -30,7 +30,15 @@ foreach (['APP_ENV' => 'testing', 'APP_CONFIG_CACHE' => $output.'/absent-config.
     putenv($name.'='.$value);
     $_ENV[$name] = $_SERVER[$name] = $value;
 }
-if (in_array($mode, ['run', 'import-run', 'import-scale', 'import-append-run', 'import-bindings-run', 'import-hold-run', 'import-registration-correction-run', 'import-supplement-run'], true)) {
+if ($mode === 'import-pairs-run') {
+    require_once dirname(__DIR__).'/mariadb/CatalogEnvironment.php';
+    $environment = new CatalogEnvironment;
+    if ((int) $testPort !== $environment->config['port']) {
+        throw new RuntimeException('Unexpected MariaDB test port.');
+    }
+    $environment->connect(true);
+}
+if (in_array($mode, ['run', 'import-run', 'import-scale', 'import-append-run', 'import-bindings-run', 'import-hold-run', 'import-registration-correction-run', 'import-supplement-run', 'import-pairs-run'], true)) {
     $pdo = new PDO('mysql:host=127.0.0.1;port='.$testPort.';charset=utf8mb4', 'root', $testPassword, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $query = $pdo->prepare('SELECT schema_name FROM information_schema.schemata WHERE schema_name=?');
     $query->execute([$database]);
@@ -86,6 +94,10 @@ if (in_array($mode, ['worker', 'worker-import', 'worker-registration-correction'
 }
 if ($mode === 'import-run') {
     require __DIR__.'/shared_marks_maria_acceptance.php';
+    exit;
+}
+if ($mode === 'import-pairs-run') {
+    require __DIR__.'/shared_registration_pairs_maria.php';
     exit;
 }
 if ($mode === 'import-supplement-run') {

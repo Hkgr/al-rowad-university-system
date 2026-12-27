@@ -36,6 +36,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /** Stage two is a separate, explicitly reviewed import. No offering approval or announcement is created. */
 final class SharedMarkImport
 {
+    use ImportsReviewedRegistrationPairs;
+
     public const REVIEW = 'shared-examination-results.review.v2';
 
     public const APPROVED_REVIEW = 'shared-examination-results.review.v3';
