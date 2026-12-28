@@ -11,6 +11,7 @@ use App\Services\ExamStudentAcademicRecordService;
 use App\Services\UserIdentityService;
 use App\Support\HistoricalExamSchema;
 use App\Support\OfficialGradeScale;
+use App\Support\TranscriptCourseOrder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -38,11 +39,57 @@ class ExamTranscriptExportTest extends TestCase
         Sanctum::actingAs(User::findOrFail(1));
     }
 
+    public function test_private_course_order_only_reorders_official_rows_within_each_actual_term(): void
+    {
+        $codes = [2 => 'Z-202', 'A-103', 'D-104', 'K-105', 'K-106', 'K-107', 'K-108', 'K-109', 'K-110'];
+        foreach ($codes as $id => $code) {
+            DB::table('courses')->insert([
+                'course_id' => $id, 'course_code' => $code, 'credit_hours' => 2,
+                'course_name' => $id === 3 ? 'أساسيات نظم المعلومات وتطبيقاتها في المؤسسات الإدارية' : 'مقرر اصطناعي '.$id,
+            ]);
+        }
+        foreach (range(1, 10) as $course) {
+            ExamTranscriptFixture::attempt($course, 1, 1, 80);
+        }
+        ExamTranscriptFixture::attempt(1, 1, 2, 98);
+        ExamTranscriptFixture::attempt(2, 1, 2, 83);
+
+        $before = $this->getJson(self::URL)->assertOk()->json('data');
+        $this->assertSame('A-103', $before['exam_export']['terms'][0]['courses'][0]['course_code']);
+
+        $bytes = TranscriptCourseOrder::compile([
+            2 => ['H' => ['value' => 'SYN-2026-001'], 'E' => ['value' => 'Z-202']],
+            3 => ['H' => ['value' => 'SYN-2026-001'], 'E' => ['value' => 'B-105']], // No official attempt.
+            4 => ['H' => ['value' => 'SYN-2026-001'], 'E' => ['value' => 'IT-101']],
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'course-order-');
+        try {
+            file_put_contents($path, $bytes);
+            $this->app->instance(TranscriptCourseOrder::class, new TranscriptCourseOrder($path, hash('sha256', $bytes)));
+            $after = $this->getJson(self::URL)->assertOk()->json('data');
+            $firstTerm = ['Z-202', 'IT-101', 'A-103', 'D-104', 'K-105', 'K-106', 'K-107', 'K-108', 'K-109', 'K-110'];
+            foreach (['transcript', 'exam_export'] as $projection) {
+                foreach ([$firstTerm, ['Z-202', 'IT-101']] as $term => $expected) {
+                    $actual = $after[$projection]['terms'][$term];
+                    $this->assertSame($expected, array_column($actual['courses'], 'course_code'));
+                    $actual['courses'] = collect($actual['courses'])->sortBy('course_code')->values()->all();
+                    $this->assertSame($before[$projection]['terms'][$term], $actual);
+                }
+            }
+            $this->assertSame($before['transcript']['summary'], $after['transcript']['summary']);
+            $this->evidence('unequal', $after);
+        } finally {
+            unlink($path);
+        }
+    }
+
     public function test_birthplace_is_the_persisted_demographic_field_never_address_or_nationality(): void
     {
         Schema::table('students', fn (Blueprint $t) => $t->string('place_of_birth')->nullable());
         foreach (['address', 'nationality'] as $column) {
-            if (!Schema::hasColumn('students', $column)) Schema::table('students', fn (Blueprint $t) => $t->string($column)->nullable());
+            if (! Schema::hasColumn('students', $column)) {
+                Schema::table('students', fn (Blueprint $t) => $t->string($column)->nullable());
+            }
         }
         ExamTranscriptFixture::attempt(1, 1, 1, 80);
         DB::table('students')->where('student_id', 1)->update(['place_of_birth' => 'مكان ولادة اصطناعي', 'address' => 'عنوان سكن مختلف', 'nationality' => 'جنسية مختلفة']);

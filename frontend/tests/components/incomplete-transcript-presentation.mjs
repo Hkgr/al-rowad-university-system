@@ -63,3 +63,23 @@ test('reviewed equivalences keep their mark, symbol and points with no invented 
   }
   assert.match(exam.join(''), />1\.75</)
 })
+
+test('paired examination tables keep API order, pad only real terms, and give up blank slots before a page break', async () => {
+  const { paginateExamTermPairs } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
+  const terms = [1, 2, 3].flatMap(year => [1, 2].map(semester => ({
+    academic_year: { academic_year_id: year }, semester: { semester_order: semester, semester_id: semester },
+    courses: ['Z', 'A'].map(code => ({ registration_id: code + year + semester, course_code: code })),
+  })))
+  const countRows = html => (html.match(/<tr class="exam-course"/g) ?? []).length
+  const pages = paginateExamTermPairs({ terms, availableHeight: 1000, measure: countRows })
+  assert.equal(pages.length, 1)
+  assert.equal(countRows(pages[0]), 2 * (9 + 9 + 8))
+  assert.deepEqual([...pages[0].matchAll(/data-exam-course-id="([^"]+)"/g)].map(match => match[1]),
+    terms.flatMap(term => term.courses.map(course => course.registration_id)))
+  const compact = paginateExamTermPairs({ terms: terms.slice(0, 4), availableHeight: 34, measure: countRows })
+  assert.equal(compact.length, 1)
+  assert.equal(countRows(compact[0]), 2 * (9 + 6))
+  const single = paginateExamTermPairs({ terms: [terms[1]], availableHeight: 1000, measure: countRows })
+  assert.equal(countRows(single[0]), 9)
+  assert.equal(single[0].match(/data-exam-term=/g).length, 1)
+})
