@@ -28,6 +28,7 @@ final class HistoricalOutcomeGuard
         self::attach($registrations);
         $owned=$registrations->filter(fn($r)=>$r->getRelation('historicalOutcome')!==null);
         if($owned->isEmpty())return;
+        ConditionalPass::attach($owned);
         $ids=$owned->map->getKey()->all();
         $results=DB::table('student_course_results')->whereIn('student_course_registration_id',$ids)->orderBy('student_course_result_id')->get()->groupBy('student_course_registration_id');
         $marks=DB::table('student_grade_components')->whereIn('student_course_registration_id',$ids)->orderBy('student_grade_component_id')->get()->groupBy('student_course_registration_id');

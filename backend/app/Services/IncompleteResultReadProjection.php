@@ -53,7 +53,8 @@ final class IncompleteResultReadProjection
         return $view + $this->identity($registration) + [
             'components' => $components,
             'resolution' => ['available' => $resolve, 'blocking_code' => $configured ? $view['blocking_code'] : 'grade_components_not_configured'],
-            'current_result' => $result ? ['id' => (int) $result->getKey(), 'status' => $result->resultStatus?->status_code,
+            'current_result' => $result ? ['id' => (int) $result->getKey(), 'status' => $result->resultStatus?->status_code === 'failed' && \App\Support\ConditionalPass::applies($registration)
+                ? 'passed' : $result->resultStatus?->status_code,
                 'theoretical_total' => $result->theoretical_total, 'practical_total' => $result->practical_total,
                 'final_mark' => $current['final_mark'] ?? null, 'letter_grade' => $current['letter_grade'] ?? null,
                 'grade_points' => $current['grade_points'] ?? null, 'is_official' => $view['is_official'],

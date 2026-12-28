@@ -990,7 +990,8 @@ class GradeService
             'is_deprived' => $isDeprived,
             'result_status' => [
                 'status_code' => $statusCode,
-                'status_name' => $loadedStatus?->status_name ?? ucfirst($statusCode),
+                'status_name' => $statusCode === 'passed' && $loadedStatus?->status_code === 'failed'
+                    ? 'ناجح شرطي' : ($loadedStatus?->status_name ?? ucfirst($statusCode)),
             ],
         ];
     }
@@ -1879,8 +1880,10 @@ class GradeService
 
         if ($registration->studentCourseResult?->is_deprived) return 'deprived';
 
-        return $registration->studentCourseResult?->resultStatus?->status_code
+        $status = $registration->studentCourseResult?->resultStatus?->status_code
             ?? $registration->resultStatus?->status_code;
+
+        return $status === 'failed' && \App\Support\ConditionalPass::applies($registration) ? 'passed' : $status;
     }
 
     private function resolveResultStatusCode(

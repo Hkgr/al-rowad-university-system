@@ -127,7 +127,7 @@ final class ExecutiveReportQueryService
         $official=$this->grades->scopeOfficialApprovedResults(StudentCourseResult::query())
             ->join('student_course_registrations as oscr','oscr.student_course_registration_id','=','student_course_results.student_course_registration_id')
             ->join('registration_statuses as ors','ors.registration_status_id','=','oscr.registration_status_id')->whereIn('ors.status_code',['registered','completed'])
-            ->join('result_statuses as orst','orst.result_status_id','=','student_course_results.result_status_id')
+            ->tap(fn ($query) => \App\Support\ConditionalPass::joinStatus($query, 'student_course_results', 'orst'))
             ->join('course_offerings as oco','oco.course_offering_id','=','oscr.course_offering_id')->join('courses as ocrs','ocrs.course_id','=','oco.course_id')
             ->select('oscr.student_id','student_course_results.student_course_result_id','student_course_results.final_mark',DB::raw("CASE WHEN student_course_results.is_deprived=1 THEN 'deprived' ELSE orst.status_code END AS result_status_code"),DB::raw(\App\Support\ApplicableCourseCredits::sql('oscr','ocrs').' AS credit_hours'),'oco.academic_year_id','oco.semester_id');
         if(($period['type']??null)==='academic')$official->whereIn('oco.academic_year_id',$period['academic_year_ids'])->when(!empty($period['semester_ids']),fn($q)=>$q->whereIn('oco.semester_id',$period['semester_ids']));
@@ -147,7 +147,7 @@ final class ExecutiveReportQueryService
     {
         $eloquent=$this->grades->scopeOfficialApprovedResults(StudentCourseResult::query());
         $official=$eloquent->select('student_course_results.*');
-        $q=DB::query()->fromSub($official,'r')->join('student_course_registrations as scr','scr.student_course_registration_id','=','r.student_course_registration_id')->join('registration_statuses as rs','rs.registration_status_id','=','scr.registration_status_id')->whereIn('rs.status_code',['registered','completed'])->join('students as s','s.student_id','=','scr.student_id')->join('result_statuses as rst','rst.result_status_id','=','r.result_status_id')->join('course_offerings as co','co.course_offering_id','=','scr.course_offering_id');$this->baseOfferingJoins($q);$q->leftJoin('academic_levels as al','al.academic_level_id','=','s.current_academic_level_id');$this->offeringFilters($q,$input);if($v=$input['filters']['academic_level_ids']??[])$q->whereIn('s.current_academic_level_id',$v);if($v=$input['filters']['result_status_codes']??[])$q->whereIn('rst.status_code',$v);return[$q,[]];
+        $q=DB::query()->fromSub($official,'r')->join('student_course_registrations as scr','scr.student_course_registration_id','=','r.student_course_registration_id')->join('registration_statuses as rs','rs.registration_status_id','=','scr.registration_status_id')->whereIn('rs.status_code',['registered','completed'])->join('students as s','s.student_id','=','scr.student_id')->tap(fn ($query) => \App\Support\ConditionalPass::joinStatus($query, 'r', 'rst'))->join('course_offerings as co','co.course_offering_id','=','scr.course_offering_id');$this->baseOfferingJoins($q);$q->leftJoin('academic_levels as al','al.academic_level_id','=','s.current_academic_level_id');$this->offeringFilters($q,$input);if($v=$input['filters']['academic_level_ids']??[])$q->whereIn('s.current_academic_level_id',$v);if($v=$input['filters']['result_status_codes']??[])$q->whereIn('rst.status_code',$v);return[$q,[]];
     }
     private function facultyFacts(array $input): array
     {
@@ -409,7 +409,7 @@ final class ExecutiveReportQueryService
         $q=$this->grades->scopeOfficialApprovedResults(StudentCourseResult::query())
             ->join('student_course_registrations as dascr','dascr.student_course_registration_id','=','student_course_results.student_course_registration_id')
             ->join('registration_statuses as dars','dars.registration_status_id','=','dascr.registration_status_id')->whereIn('dars.status_code',['registered','completed'])
-            ->join('result_statuses as darst','darst.result_status_id','=','student_course_results.result_status_id')
+            ->tap(fn ($query) => \App\Support\ConditionalPass::joinStatus($query, 'student_course_results', 'darst'))
             ->join('course_offerings as daco','daco.course_offering_id','=','dascr.course_offering_id')->join('courses as dacrs','dacrs.course_id','=','daco.course_id');
         $f=$input['filters']??[];$p=$input['period']??[];foreach(['academic_year_ids'=>'daco.academic_year_id','semester_ids'=>'daco.semester_id']as$key=>$column){if(!empty($f[$key]))$q->whereIn($column,$f[$key]);if(($p['type']??null)==='academic'&&!empty($p[$key]))$q->whereIn($column,$p[$key]);}
         $credits=\App\Support\ApplicableCourseCredits::sql('dascr','dacrs');
@@ -424,7 +424,7 @@ final class ExecutiveReportQueryService
         $base=$this->grades->scopeOfficialApprovedResults(StudentCourseResult::query())
             ->join('student_course_registrations as gscr','gscr.student_course_registration_id','=','student_course_results.student_course_registration_id')
             ->join('registration_statuses as grs','grs.registration_status_id','=','gscr.registration_status_id')->whereIn('grs.status_code',['registered','completed'])
-            ->join('result_statuses as grst','grst.result_status_id','=','student_course_results.result_status_id')
+            ->tap(fn ($query) => \App\Support\ConditionalPass::joinStatus($query, 'student_course_results', 'grst'))
             ->join('course_offerings as gco','gco.course_offering_id','=','gscr.course_offering_id')->join('courses as gcrs','gcrs.course_id','=','gco.course_id')->leftJoinSub($required,'greq','greq.course_offering_id','=','gco.course_offering_id')
             ->join('students as gs','gs.student_id','=','gscr.student_id')->leftJoin('academic_levels as gal','gal.academic_level_id','=','gs.current_academic_level_id')->leftJoin('student_statuses as gss','gss.student_status_id','=','gs.student_status_id')
             ->leftJoin('academic_programs as gap','gap.academic_program_id','=','gco.academic_program_id')->leftJoin('departments as gd','gd.department_id','=','gap.department_id')->leftJoin('colleges as gc','gc.college_id','=','gd.college_id')
