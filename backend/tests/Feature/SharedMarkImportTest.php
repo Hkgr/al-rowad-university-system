@@ -8,6 +8,7 @@ use App\Exceptions\RegistrationException;
 use App\Models\Course;
 use App\Models\Student;
 use App\Models\StudentCourseRegistration;
+use App\Models\StudentCourseResult;
 use App\Models\User;
 use App\Services\CourseOfferingContextService;
 use App\Services\GradeService;
@@ -19,6 +20,7 @@ use App\Services\StudentCompletion\CompletionFiles;
 use App\Services\TranscriptReplacement\ExperimentalMarkReset;
 use App\Services\TranscriptReplacement\ExperimentalRegistrationCorrection;
 use App\Services\TranscriptReplacement\ExperimentalRegistrationReview;
+use App\Services\TranscriptReplacement\RegistrationPublication;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\SharedMarkAuthority;
 use App\Services\TranscriptReplacement\SharedMarkAuthorityCompiler;
@@ -895,5 +897,164 @@ class SharedMarkImportTest extends HistoricalExamCompletionTest
         DB::table('roles')->where('role_id', 1)->update(['role_code' => 'exam_board']);
         $this->expectException(HttpException::class);
         DB::transaction(fn () => $service->manualRecordingBatchForRoot(User::findOrFail(1), [$target]));
+    }
+
+    private function installResultPublicationFixture(): void
+    {
+        $ddl = file_get_contents(database_path('manual/registration-publication/01_apply.sql'));
+        DB::unprepared(str_replace(' ENGINE=InnoDB', '', explode('CREATE TRIGGER', $ddl)[0]));
+        DB::unprepared('CREATE TRIGGER sc_hrp_insert BEFORE INSERT ON historical_result_publications BEGIN UPDATE academic_catalog_control SET revision=revision+1 WHERE control_id=1; END');
+    }
+
+    public function test_historical_shared_replacement_registration_publication_scopes_transcript_gpa_and_replay(): void
+    {
+        DB::table('course_offerings')->where('course_offering_id', 1)->update(['status' => 'closed']);
+        $p = $this->prepared();
+        $this->applyPrepared($p);
+        $this->installResultPublicationFixture();
+        $publisher = app(RegistrationPublication::class);
+        $grades = app(GradeService::class);
+        $actor = $p[1];
+        // A second, unrelated pending result for the very same student stays out.
+        DB::table('courses')->insert(['course_id' => 2, 'course_code' => 'SYN2', 'course_name' => 'Synthetic', 'credit_hours' => 2, 'is_active' => 1]);
+        DB::table('course_offerings')->insert(['course_offering_id' => 2, 'course_id' => 2, 'academic_program_id' => 1, 'department_id' => 1, 'academic_year_id' => 1, 'semester_id' => 1, 'status' => 'closed']);
+        DB::table('student_course_registrations')->insert(['student_course_registration_id' => 3, 'student_id' => 1, 'course_offering_id' => 2, 'registration_status_id' => 4]);
+        DB::table('student_course_results')->insert(['student_course_registration_id' => 3, 'final_mark' => '99.00', 'result_status_id' => 1]);
+        $before = fn () => collect(['student_course_results', 'grade_approvals', 'student_course_registrations', 'student_grade_components', 'students', 'historical_exam_outcomes', 'registration_credit_evidence'])->map(fn ($table) => DB::table($table)->get()->toJson())->all();
+        $snapshot = $before();
+        $logs = DB::table('user_activity_logs')->count();
+        $review = $publisher->preview($actor, $p[4], [1]);
+        $file = $this->path('-result-review.json');
+        CompletionFiles::write($file, $review);
+        $review = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame([1], array_column($review['selected'], 'student_course_registration_id'));
+        $this->assertSame([2], array_column($review['held'], 'student_course_registration_id'));
+        $this->assertSame($logs, DB::table('user_activity_logs')->count());
+        $this->assertSame(0, DB::table('historical_result_publications')->count());
+        $student = Student::findOrFail(1);
+        $this->assertCount(0, $grades->loadOfficialVisibleAttempts($student));
+        $id = (string) Str::uuid();
+        $result = $publisher->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id);
+        $this->assertSame($snapshot, $before());
+        $this->assertSame($result, $publisher->status($actor, $id));
+        $this->assertSame('VERIFIED', $publisher->verify($actor, $id)['status']);
+        $this->assertSame($result, $publisher->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id));
+        $this->assertSame('NO_NEW_RESULTS', $publisher->preview($actor, $p[4], [1])['status']);
+        $this->assertSame([1], $grades->loadOfficialVisibleAttempts($student)->pluck('student_course_registration_id')->all());
+        $this->assertCount(1, $grades->getTranscript($student)['terms'][0]['courses']);
+        $this->assertSame(3.0, $grades->calculateGpa($student, 1, 1)['gpa']);
+        $this->assertFalse($grades->isOfficiallyApprovedOffering(StudentCourseRegistration::findOrFail(1)->courseOffering));
+        $this->assertSame(1, $grades->scopeOfficialApprovedResults(StudentCourseResult::query(), 1)->count());
+        $this->assertFalse($grades->isOfficiallyVisibleAttempt(StudentCourseRegistration::findOrFail(3)));
+        $this->assertSame(3, $grades->calculateCgpa($student)['total_included_credit_hours']);
+        $this->assertSame(0, $grades->scopeOfficialApprovedResults(StudentCourseResult::query(), 2)->count());
+        DB::table('student_course_results')->insert(['student_course_registration_id' => 2, 'final_mark' => '91.00', 'result_status_id' => 1]);
+        $this->assertFalse($grades->isOfficiallyVisibleAttempt(StudentCourseRegistration::findOrFail(2)));
+        $this->assertCount(0, $grades->loadOfficialVisibleAttempts(Student::findOrFail(2)));
+        $this->assertCount(0, $grades->officialAcademicAttempts(Student::findOrFail(2))->get());
+        $this->assertSame('VERIFIED', $publisher->verify($actor, $id)['status']);
+        DB::table('student_course_results')->where('student_course_registration_id', 1)->update(['final_mark' => '81']);
+        $this->assertFalse($grades->isOfficiallyVisibleAttempt(StudentCourseRegistration::findOrFail(1)));
+        $this->expectException(AcademicCatalogException::class);
+        $publisher->verify($actor, $id);
+    }
+
+    public function test_historical_shared_replacement_registration_publication_can_hold_one_grade_then_release_it_separately(): void
+    {
+        DB::table('course_offerings')->where('course_offering_id', 1)->update(['status' => 'closed']);
+        $p = $this->prepared([3 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+            'I' => 'S2', 'K' => '30', 'Q' => '45', 'R' => '75', 'S' => 'ناجح']]);
+        $this->applyPrepared($p);
+        $this->installResultPublicationFixture();
+        $publisher = app(RegistrationPublication::class);
+        $review = $publisher->preview($p[1], $p[4], [1], [2]);
+        $this->assertSame('explicit_review_hold', $review['held'][0]['reason']);
+        $id = (string) Str::uuid();
+        $publisher->approve($p[1], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+        $grades = app(GradeService::class);
+        $this->assertSame([], $grades->getTranscript(Student::findOrFail(2))['terms']);
+        $next = $publisher->preview($p[1], $p[4], [1]);
+        $this->assertSame([1], $next['previously_published_ids']);
+        $this->assertSame([2], array_column($next['selected'], 'student_course_registration_id'));
+        try {
+            $publisher->approve($p[1], $next, CompletionData::hash($next), $next['expected_revision'], $id);
+            $this->fail('A publication UUID cannot release another result');
+        } catch (AcademicCatalogException $e) {
+            $this->assertSame('registration_publication_intent_changed', $e->errorCode);
+        }
+        $nextId = (string) Str::uuid();
+        $publisher->approve($p[1], $next, CompletionData::hash($next), $next['expected_revision'], $nextId);
+        $this->assertCount(1, $grades->getTranscript(Student::findOrFail(2))['terms'][0]['courses']);
+        $this->assertSame('VERIFIED', $publisher->verify($p[1], $id)['status']);
+        $this->assertSame('VERIFIED', $publisher->verify($p[1], $nextId)['status']);
+        $this->assertSame(2, DB::table('historical_result_publications')->count());
+        DB::table('grade_approvals')->where('course_offering_id', 1)->delete();
+        $this->assertFalse($grades->isOfficiallyVisibleAttempt(StudentCourseRegistration::findOrFail(1)));
+    }
+
+    public function test_historical_shared_replacement_registration_publication_refuses_tampering_and_rolls_back(): void
+    {
+        DB::table('course_offerings')->where('course_offering_id', 1)->update(['status' => 'closed']);
+        $p = $this->prepared();
+        $this->applyPrepared($p);
+        $this->installResultPublicationFixture();
+        $publisher = app(RegistrationPublication::class);
+        $review = $publisher->preview($p[1], $p[4], [1]);
+        $id = (string) Str::uuid();
+        $changed = $review;
+        $changed['held'] = [];
+        $changed['selected'][0]['final_mark'] = 99;
+        foreach ([[$changed, CompletionData::hash($review), 'review_invalid'], [$changed, CompletionData::hash($changed), 'review_changed']] as [$input,$hash,$reason]) {
+            try {
+                $publisher->approve($p[1], $input, $hash, $review['expected_revision'], $id);
+                $this->fail('Changed evidence');
+            } catch (AcademicCatalogException $e) {
+                $this->assertSame('registration_publication_'.$reason, $e->errorCode);
+            }
+        }
+        DB::table('academic_catalog_control')->increment('revision');
+        try {
+            $publisher->approve($p[1], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+            $this->fail('Stale revision');
+        } catch (AcademicCatalogException $e) {
+            $this->assertSame('registration_publication_stale', $e->errorCode);
+        }
+        $review = $publisher->preview($p[1], $p[4], [1]);
+        DB::unprepared("CREATE TRIGGER stop_receipt BEFORE INSERT ON user_activity_logs BEGIN SELECT RAISE(ABORT,'stop receipt'); END");
+        try {
+            $publisher->approve($p[1], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+            $this->fail('Expected receipt failure');
+        } catch (QueryException $e) {
+            $this->assertStringContainsString('stop receipt', $e->getMessage());
+        }
+        $this->assertSame(0, DB::table('historical_result_publications')->count());
+        $this->assertSame($review['expected_revision'], (string) DB::table('academic_catalog_control')->value('revision'));
+        DB::table('roles')->where('role_id', 1)->update(['role_code' => 'student']);
+        $this->expectException(HttpException::class);
+        $publisher->approve($p[1], $review, CompletionData::hash($review), $review['expected_revision'], $id);
+    }
+
+    public function test_historical_shared_replacement_registration_publication_command_requires_persisted_review_and_confirmation(): void
+    {
+        DB::table('course_offerings')->where('course_offering_id', 1)->update(['status' => 'closed']);
+        $p = $this->prepared();
+        $this->applyPrepared($p);
+        $this->installResultPublicationFixture();
+        $cmd = 'transcript-replacement:publish-registrations';
+        $actor = ['--actor' => (string) $p[1]->getKey()];
+        $file = $this->path('-private.json');
+        $this->assertSame(0, Artisan::call($cmd, $actor + ['action' => 'preview', '--import-operation-id' => $p[4], '--offering' => ['1'], '--output' => $file]), Artisan::output());
+        $review = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+        $args = $actor + ['action' => 'approve', '--review' => $file, '--review-hash' => CompletionData::hash($review),
+            '--expected-revision' => $review['expected_revision'], '--operation-id' => (string) Str::uuid(), '--output' => $this->path('-approved.json')];
+        $this->assertSame(1, Artisan::call($cmd, $args + ['--review-sha256' => hash_file('sha256', $file)]));
+        $args['--confirm'] = 'publish-reviewed-registrations-only';
+        $this->assertSame(1, Artisan::call($cmd, $args + ['--review-sha256' => str_repeat('0', 64)]));
+        $this->assertSame(0, DB::table('historical_result_publications')->count());
+        $this->assertSame(0, Artisan::call($cmd, $args + ['--review-sha256' => hash_file('sha256', $file)]), Artisan::output());
+        foreach (['status', 'verify'] as $action) {
+            $this->assertSame(0, Artisan::call($cmd, $actor + ['action' => $action, '--operation-id' => $args['--operation-id'], '--output' => $this->path('-'.$action.'.json')]), Artisan::output());
+        }
+        $this->assertSame(1, DB::table('historical_result_publications')->count());
     }
 }

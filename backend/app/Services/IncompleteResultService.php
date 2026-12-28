@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PublishedHistoricalResult;
 use App\Exceptions\GradeException;
 use App\Models\{CourseIncompleteCase, GradeComponent, Student, StudentCourseRegistration, StudentCourseResult, User};
 use App\Support\{ExamManualGradeEntryAccess, IncompleteOutcomeGuard as Guard, SupplementaryExamTargetGuard};
@@ -46,7 +47,7 @@ final class IncompleteResultService
         $ready = Guard::ready();
         $case = $ready ? Guard::caseFor($id) : null;
         $status = $r->studentCourseResult?->resultStatus?->status_code;
-        $official = $this->grades->isOfficiallyApprovedOffering($r->courseOffering);
+        $official = $this->grades->isOfficiallyApprovedOffering($r->courseOffering) || PublishedHistoricalResult::visible($r);
         $state = $case ? 'incomplete_'.$case->state : ($r->studentCourseResult === null ? 'no_result' : ($status === 'pending_approval' ? 'pending_approval' : ($status === 'incomplete' ? 'ordinary_missing_components' : ($official ? 'official_result' : 'pending_approval'))));
         $block = !$ready ? 'course_result_symbols_schema_not_ready' : $this->conflictReason($r);
         if ($ready && $case && $block === null) {

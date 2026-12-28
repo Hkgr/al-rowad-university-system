@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PublishedHistoricalResult;
 use App\Exceptions\GradeException;
 use App\Models\AttendanceSession;
 use App\Models\CourseOffering;
@@ -43,7 +44,7 @@ class AcademicAuthorizationService
         if ($this->isRestrictedToOfficialStudentGrades($user)
             && (int) $user->student_id === (int) $registration->student_id) {
             $registration->loadMissing('courseOffering');
-            if (! app(GradeService::class)->isOfficiallyApprovedOffering($registration->courseOffering)) {
+            if (! app(GradeService::class)->isOfficiallyApprovedOffering($registration->courseOffering) && ! PublishedHistoricalResult::visible($registration)) {
                 throw new AccessDeniedHttpException('النتيجة غير متاحة قبل اعتمادها رسمياً.');
             }
 
@@ -70,7 +71,7 @@ class AcademicAuthorizationService
 
         $registration->loadMissing('courseOffering');
 
-        return app(GradeService::class)->isOfficiallyApprovedOffering($registration->courseOffering);
+        return app(GradeService::class)->isOfficiallyApprovedOffering($registration->courseOffering) || PublishedHistoricalResult::visible($registration);
     }
 
     public function assertCanEnterGrades(User $user, StudentCourseRegistration $registration): void

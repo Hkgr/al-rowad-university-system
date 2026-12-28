@@ -2,6 +2,7 @@
 
 namespace App\Services\Ministry;
 
+use App\Support\PublishedHistoricalResult;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -141,7 +142,12 @@ final class MinistryQueries
             ->leftJoin('departments as d', 'd.department_id', '=', 'ap.department_id')
             ->whereNull('s.deleted_at')
             ->whereIn('rs.status_code', self::COUNTED_REGISTRATION_STATUSES)
-            ->whereIn('co.course_offering_id', self::officiallyApprovedOfferings());
+            ->where(function ($scope): void {
+                $scope->whereIn('co.course_offering_id', self::officiallyApprovedOfferings());
+                if (PublishedHistoricalResult::installed()) {
+                    $scope->orWhereIn('scr.student_course_registration_id', PublishedHistoricalResult::ids());
+                }
+            });
     }
 
     /** Final graduation decisions (alias g). */
