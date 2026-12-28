@@ -24,6 +24,8 @@ const CSS = '<style>' + [
   '.exam-transcript .exam-identity th{background:' + GREEN + '}',
   '.exam-transcript .exam-identity td{height:21px;font-size:9px}',
   '.exam-transcript .exam-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.5mm;align-items:start;margin-bottom:2px}',
+  '.exam-transcript .exam-pair-aligned{align-items:stretch}',
+  '.exam-transcript .exam-pair-aligned>div>table{height:100%}',
   '.exam-transcript .exam-term-title th{background:' + LIGHT_GREEN + ';font-size:8px;line-height:1.5;height:21px}',
   '.exam-transcript .exam-term-columns th{background:' + LIGHT_GREEN + ';font-size:8px;line-height:1.4;padding:2px 1px}',
   '.exam-transcript .exam-course td{font-size:8px;line-height:1.45;height:12px;padding:1px 2px}',
@@ -94,8 +96,8 @@ function termTable(term, start = 0, count = term?.courses?.length ?? 0, minimumR
       : '<td colspan="7">يتبع — المعدلات في نهاية جدول الفصل</td>') + '</tr></tfoot></table>'
 }
 
-function pairHtml(columns) {
-  return '<div class="exam-pair"><div>' + columns[0] + '</div><div>' + columns[1] + '</div></div>'
+function pairHtml(columns, align = false) {
+  return '<div class="exam-pair' + (align ? ' exam-pair-aligned' : '') + '"><div>' + columns[0] + '</div><div>' + columns[1] + '</div></div>'
 }
 
 function ending(scale, request) {
@@ -133,17 +135,35 @@ export function paginateExamTermPairs({ terms, availableHeight, measure }) {
   const advance = () => {
     if (pages.at(-1).html.length) pages.push({ html: [], height: 0 })
   }
-  const append = html => {
-    const height = heightOf(html)
+  const append = (html, height = heightOf(html)) => {
     if (height > availableHeight) throw new PdfPaginationError('pdf_atomic_block_too_tall', 'An exam transcript course cannot fit on one page.')
     if (pages.at(-1).height + height > availableHeight) advance()
     pages.at(-1).html.push(html)
     pages.at(-1).height += height
   }
+  let regularYears = 0
   for (const pair of pairExamTerms(terms)) {
-    const complete = pairHtml(pair.map(term => termTable(term)))
-    if (heightOf(complete) <= availableHeight) {
-      append(complete)
+    // The form provides nine lines for each of the first two year pairs,
+    // then eight. These are blank display slots, never limits on attempts.
+    const regular = pair.some(term => [1, 2].includes(Number(term?.semester?.semester_order)))
+    if (regular) regularYears += 1
+    const slots = regular ? (regularYears <= 2 ? 9 : 8) : 6
+    const rows = Math.max(slots, ...pair.map(term => term?.courses?.length ?? 0))
+    const renderPair = minimum => pairHtml(pair.map(term => termTable(term, 0, undefined, minimum)), pair.every(Boolean))
+    let complete = renderPair(rows)
+    let height = heightOf(complete)
+    // Remove decorative lines before allowing them to force a new page.
+    const space = availableHeight - pages.at(-1).height
+    if (rows > 6 && height > space) {
+      const compact = renderPair(6)
+      const compactHeight = heightOf(compact)
+      if (compactHeight <= space || height > availableHeight) {
+        complete = compact
+        height = compactHeight
+      }
+    }
+    if (height <= availableHeight) {
+      append(complete, height)
       continue
     }
     advance()

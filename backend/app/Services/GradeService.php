@@ -20,6 +20,7 @@ use App\Models\StudentCourseResult;
 use App\Models\StudentGradeComponent;
 use App\Support\CourseRequirementClassification;
 use App\Support\OfficialGradeScale;
+use App\Support\TranscriptCourseOrder;
 use App\Support\TranscriptGpaPolicy;
 use App\Support\IncompleteOutcomeGuard;
 use App\Support\SupplementaryExamTargetGuard;
@@ -425,17 +426,18 @@ class GradeService
             ->where('withdrawal_scr.student_id', $student->getKey())->whereIn('withdrawal_rs.status_code', ['registered', 'completed', 'withdrawn'])
             ->get(['withdrawal_co.academic_year_id', 'withdrawal_co.semester_id', 'withdrawal_rs.status_code'])
             ->groupBy(fn ($row) => $row->academic_year_id.'-'.$row->semester_id);
+        $ranks = app(TranscriptCourseOrder::class)->ranks($student->student_number);
         $terms = $registrations
             ->groupBy(fn (StudentCourseRegistration $registration) => ($registration->courseOffering?->academic_year_id ?? 'none').'-'.($registration->courseOffering?->semester_id ?? 'none'))
-            ->map(function (Collection $termRegistrations, string $key) use ($termStates) {
+            ->map(function (Collection $termRegistrations, string $key) use ($termStates, $ranks) {
                 $first = $termRegistrations->first();
                 $year = $first?->courseOffering?->academicYear;
                 $semester = $first?->courseOffering?->semester;
                 $selected = $this->selectBestAttempts($termRegistrations);
                 $selectedIds = $selected->map->getKey()->all();
                 $courses = $selected
-                    ->sortBy(fn (StudentCourseRegistration $registration) => \App\Support\HistoricalCourseCode::fields($registration)['course_code'] ?? '')
                     ->map(fn (StudentCourseRegistration $registration) => $this->formatTranscriptCourse($registration))
+                    ->sortBy(fn (array $course) => TranscriptCourseOrder::sortKey($ranks, $course['course_code'] ?? null))
                     ->values();
 
                 $gpaEvaluation = $this->summarizeGpaCollection($termRegistrations);

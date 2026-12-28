@@ -13,9 +13,9 @@ const output = resolve(process.env.EXAM_TRANSCRIPT_PDF_DIR || '../docs/review-ev
 const base = process.env.EXAM_TRANSCRIPT_BROWSER_URL || 'http://127.0.0.1:5174'
 await mkdir(output, { recursive: true })
 for (const file of await readdir(output)) {
-  if (/^(short|long|states-missing|historical|withdrawal-only|default-other-offices|fresh-request)(?:-\d+\.png|-layout\.json|\.pdf)$/.test(file)) await unlink(resolve(output, file))
+  if (/^(short|unequal|long|states-missing|historical|withdrawal-only|default-other-offices|fresh-request)(?:-\d+\.png|-layout\.json|\.pdf)$/.test(file)) await unlink(resolve(output, file))
 }
-const fixtures = Object.fromEntries(await Promise.all(['short', 'long', 'states-missing', 'historical', 'withdrawal-only'].map(async name => [
+const fixtures = Object.fromEntries(await Promise.all(['short', 'unequal', 'long', 'states-missing', 'historical', 'withdrawal-only'].map(async name => [
   name, JSON.parse(await readFile(resolve(source, name + '.json'), 'utf8')),
 ])))
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] })
@@ -54,6 +54,8 @@ try {
         return {
           text: page.innerText,
           courseIds: [...page.querySelectorAll('[data-exam-course-id]')].map(row => row.dataset.examCourseId),
+          pairedSummaries: [...page.querySelectorAll('.exam-pair')].map(pair =>
+            [...pair.querySelectorAll('.exam-summary-cell')].map(cell => cell.getBoundingClientRect().top)),
           courseCells: [...page.querySelectorAll('[data-exam-course-id]')].map(row => ({ id: row.dataset.examCourseId, cells: [...row.cells].map(cell => cell.textContent) })),
           averages: [...page.querySelectorAll('.exam-averages')].map(row => [...row.querySelectorAll('bdi')].map(cell => cell.textContent)),
           height: page.clientHeight, scrollHeight: page.scrollHeight,
@@ -81,6 +83,12 @@ try {
       const expected = record.exam_export.terms.flatMap(term => term.courses.map(course => String(course.registration_id))).sort()
       const actual = captured.flatMap(item => item.courseIds).sort()
       assert.deepEqual(actual, expected, name + ': a course was omitted or duplicated')
+      if (name === 'unequal') {
+        assert.deepEqual(captured.flatMap(item => item.courseIds),
+          record.exam_export.terms.flatMap(term => term.courses.map(course => String(course.registration_id))))
+        const [right, left] = captured[0].pairedSummaries[0]
+        assert.ok(Math.abs(right - left) <= 1, 'Paired term summaries should align')
+      }
       const courseCells = new Map(captured.flatMap(item => item.courseCells).map(row => [row.id, row.cells]))
       for (const course of record.exam_export.terms.flatMap(term => term.courses)) {
         const cells = courseCells.get(String(course.registration_id))
