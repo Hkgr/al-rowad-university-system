@@ -1,6 +1,7 @@
 <?php
 
 $root = dirname(__DIR__, 3);
+require_once $root.'/backend/app/Support/TranscriptGpaPolicy.php';
 $read = static fn (string $path): string => file_get_contents($root.'/'.$path) ?: '';
 $failures = [];
 $expect = static function (bool $condition, string $message) use (&$failures): void { if (! $condition) $failures[] = $message; };

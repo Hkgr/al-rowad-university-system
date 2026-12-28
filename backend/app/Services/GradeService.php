@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\PublishedHistoricalResult;
 use App\Exceptions\GradeException;
 use App\Models\AcademicYear;
 use App\Models\Course;
@@ -82,6 +83,10 @@ class GradeService
             ->first();
         $workflowEditable = $approval === null || $approval->allowsGradeEditing();
         $officiallyVisible = $approval?->approvalStatus?->status_code === 'approved';
+        $individual = ! $officiallyVisible && PublishedHistoricalResult::installed()
+            ? PublishedHistoricalResult::ids()->where('grant_row.course_offering_id', $courseOfferingId)
+                ->pluck('grant_row.student_course_registration_id')->flip()
+            : collect();
 
         return [
             'course_offering_id' => $offering->course_offering_id,
@@ -93,8 +98,8 @@ class GradeService
             'students' => $registrations
                 ->map(fn (StudentCourseRegistration $registration) => $this->formatGradeSheetRow(
                     $registration,
-                    $workflowEditable,
-                    $officiallyVisible,
+                    $workflowEditable && ! $individual->has($registration->getKey()),
+                    $officiallyVisible || $individual->has($registration->getKey()),
                 ))
                 ->values()
                 ->all(),
@@ -517,10 +522,7 @@ class GradeService
         if($this->historicalReadFence())return app(AcademicCatalogTransaction::class)->snapshot(fn()=>$this->getGpaOverview($student));
         $student->load(['currentAcademicLevel', 'academicProgram.department.college']);
 
-        $registrations = $this->officialAcademicAttempts($student)
-            ->get()
-            ->filter(fn (StudentCourseRegistration $registration): bool => $this->isOfficiallyVisibleAttempt($registration))
-            ->values();
+        $registrations = $this->officialAcademicAttempts($student)->get();
         $registrations->each(fn (StudentCourseRegistration $registration) => $registration->setRelation('student', $student));
         CourseRequirementClassification::attachStudentProgramCourses($registrations);
 
@@ -1173,7 +1175,25 @@ class GradeService
     /** Reuse the canonical official repeat selector, including F/Z and later unresolved W/I. */
     public function selectOfficialBestAttempts(Collection $registrations): Collection
     {
-        return $this->selectBestAttempts($registrations->filter(fn($r)=>$this->isOfficiallyVisibleAttempt($r))->values());
+        return $this->selectBestAttempts($this->filterOfficialAttempts($registrations));
+    }
+
+    private function filterOfficialAttempts(Collection $registrations, bool $includeWithdrawals = false): Collection
+    {
+        $individual = $registrations->isNotEmpty() && PublishedHistoricalResult::installed()
+            ? PublishedHistoricalResult::ids()->whereIn('grant_row.student_course_registration_id', $registrations->map->getKey())
+                ->select('grant_row.student_course_result_id', 'grant_row.student_course_registration_id')
+                ->pluck('grant_row.student_course_result_id', 'grant_row.student_course_registration_id')
+            : collect();
+
+        return $registrations->filter(function (StudentCourseRegistration $r) use ($includeWithdrawals, $individual): bool {
+            if ($includeWithdrawals && $r->registrationStatus?->status_code === 'withdrawn') {
+                return true;
+            }
+
+            return $r->studentCourseResult !== null && ($this->isOfficiallyApprovedOffering($r->courseOffering)
+                || ($individual->has($r->getKey()) && $individual->get($r->getKey()) === $r->studentCourseResult->getKey()));
+        })->values();
     }
 
     private function gpaEligibleRegistrations(Student $student): Builder
@@ -1187,9 +1207,7 @@ class GradeService
             ->where('student_id', $student->student_id)
             ->academicAttempts()
             ->whereHas('studentCourseResult')
-            ->whereIn('course_offering_id', function ($subquery): void {
-                $this->constrainAuthoritativeApprovedGradeApproval($subquery);
-            })
+            ->where(fn ($scope) => $this->constrainOfficialRegistrations($scope))
             ->with([
                 'courseOffering.course',
                 'courseOffering.academicYear',
@@ -1214,8 +1232,8 @@ class GradeService
         $registrations = StudentCourseRegistration::query()->where('student_id', $student->getKey())
             ->where(function ($q): void { $q->academicAttempts()->orWhereHas('registrationStatus', fn ($s) => $s->where('status_code', 'withdrawn')); })
             ->with(['courseOffering.course', 'courseOffering.academicYear', 'courseOffering.semester', 'courseOffering.gradeComponents',
-                'courseOffering.gradeApprovals.approvalStatus', 'studentCourseResult.resultStatus', 'registrationStatus'])->get()
-            ->filter(fn ($r) => $r->registrationStatus?->status_code === 'withdrawn' || $this->isOfficiallyVisibleAttempt($r))->values();
+                'courseOffering.gradeApprovals.approvalStatus', 'studentCourseResult.resultStatus', 'registrationStatus'])->get();
+        $registrations = $this->filterOfficialAttempts($registrations, includeWithdrawals: true);
         IncompleteOutcomeGuard::attach($registrations);
         \App\Support\ApplicableCourseCredits::attach($registrations);
         \App\Support\HistoricalOutcomeGuard::assertBatch($registrations);
@@ -1433,8 +1451,9 @@ class GradeService
         $items = [];
         $registrations = $query->get();
         \App\Support\HistoricalCourseCode::attach($registrations);
+        $visible = $this->filterOfficialAttempts($registrations)->map->getKey()->flip();
         foreach ($registrations as $registration) {
-            if ($this->isOfficiallyVisibleAttempt($registration)) {
+            if ($visible->has($registration->getKey())) {
                 continue;
             }
 
@@ -1476,6 +1495,14 @@ class GradeService
             ->all();
     }
 
+    private function constrainOfficialRegistrations($scope): void
+    {
+        $scope->whereIn('course_offering_id', fn ($query) => $this->constrainAuthoritativeApprovedGradeApproval($query));
+        if (PublishedHistoricalResult::installed()) {
+            $scope->orWhereIn('student_course_registrations.student_course_registration_id', PublishedHistoricalResult::ids());
+        }
+    }
+
     private function constrainAuthoritativeApprovedGradeApproval($subquery): void
     {
         $subquery->from('grade_approvals')
@@ -1502,8 +1529,11 @@ class GradeService
         $row = CourseOffering::query()
             ->join('academic_years as official_term_years', 'official_term_years.academic_year_id', '=', 'course_offerings.academic_year_id')
             ->join('semesters as official_term_semesters', 'official_term_semesters.semester_id', '=', 'course_offerings.semester_id')
-            ->whereIn('course_offerings.course_offering_id', function ($subquery): void {
-                $this->constrainAuthoritativeApprovedGradeApproval($subquery);
+            ->where(function ($scope): void {
+                $scope->whereIn('course_offerings.course_offering_id', fn ($query) => $this->constrainAuthoritativeApprovedGradeApproval($query));
+                if (PublishedHistoricalResult::installed()) {
+                    $scope->orWhereIn('course_offerings.course_offering_id', PublishedHistoricalResult::ids(offerings: true));
+                }
             })
             ->orderByDesc('official_term_years.start_date')
             ->orderByDesc('official_term_semesters.semester_order')
@@ -1518,7 +1548,7 @@ class GradeService
     public function isOfficiallyVisibleAttempt(StudentCourseRegistration $registration): bool
     {
         return $registration->studentCourseResult !== null
-            && $this->isOfficiallyApprovedOffering($registration->courseOffering);
+            && ($this->isOfficiallyApprovedOffering($registration->courseOffering) || PublishedHistoricalResult::visible($registration));
     }
 
     public function isOfficiallyPassedAttempt(StudentCourseRegistration $registration): bool
@@ -1561,9 +1591,7 @@ class GradeService
                 $registration->where('student_id', $studentId);
             }
 
-            $registration->whereIn('course_offering_id', function ($subquery): void {
-                $this->constrainAuthoritativeApprovedGradeApproval($subquery);
-            });
+            $registration->where(fn ($scope) => $this->constrainOfficialRegistrations($scope));
         });
     }
 
