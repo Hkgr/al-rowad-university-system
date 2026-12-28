@@ -37,6 +37,12 @@ final class PublishedHistoricalResult
     /** Identical predicates for review, postcondition and official reads. */
     public static function candidates(): Builder
     {
+        return self::versions()->where('pas.status_code', 'returned_for_correction');
+    }
+
+    /** Approved and returned offerings share the same immutable version checks. */
+    public static function versions(): Builder
+    {
         $query = DB::table('student_course_registrations as pr')
             ->join('registration_statuses as prs', 'prs.registration_status_id', '=', 'pr.registration_status_id')
             ->join('course_offerings as po', 'po.course_offering_id', '=', 'pr.course_offering_id')
@@ -63,7 +69,7 @@ final class PublishedHistoricalResult
             ->where('pc.credit_hours', '>', 0)
             ->whereIn('ps.status_code', ['passed', 'failed'])->where('ps.is_active', 1)
             ->whereBetween('pm.final_mark', [0, 100])
-            ->where('pas.status_code', 'returned_for_correction')->where('pas.is_active', 1)
+            ->whereIn('pas.status_code', ['approved', 'returned_for_correction'])->where('pas.is_active', 1)
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('grade_approvals as newer')
                 ->whereColumn('newer.course_offering_id', 'pg.course_offering_id')
                 ->whereColumn('newer.grade_approval_id', '<>', 'pg.grade_approval_id'));
@@ -81,12 +87,18 @@ final class PublishedHistoricalResult
 
     public static function ids(bool $offerings = false): Builder
     {
-        $query = self::candidates()->join(self::TABLE.' as grant_row', 'grant_row.student_course_registration_id', '=', 'pr.student_course_registration_id');
+        return self::withPins(self::candidates(), self::TABLE)
+            ->select($offerings ? 'grant_row.course_offering_id' : 'grant_row.student_course_registration_id');
+    }
+
+    public static function withPins(Builder $query, string $table): Builder
+    {
+        $query->join($table.' as grant_row', 'grant_row.student_course_registration_id', '=', 'pr.student_course_registration_id');
         foreach (self::PINS as $name => $column) {
             $query->whereColumn('grant_row.'.$name, $column);
         }
 
-        return $query->select($offerings ? 'grant_row.course_offering_id' : 'grant_row.student_course_registration_id');
+        return $query;
     }
 
     public static function visible(StudentCourseRegistration $registration): bool

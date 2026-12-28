@@ -16,6 +16,7 @@ class StudentCourseRegistrationResource extends JsonResource
         $models = CourseRequirementClassification::modelsFromResource($resource);
         CourseRequirementClassification::hydrateOfferings($models->map(fn ($item) => $item?->courseOffering));
         CourseRequirementClassification::attachStudentProgramCourses($models);
+        \App\Support\ConditionalPass::attach($models->filter(fn ($row) => $row?->result_status_id !== null));
 
         return tap(new AnonymousResourceCollection($resource, static::class), function ($collection) {
             if (property_exists(static::class, 'preserveKeys')) {
@@ -27,6 +28,9 @@ class StudentCourseRegistrationResource extends JsonResource
     public function toArray(Request $request): array
     {
         $exposeOfficialResult = $this->shouldExposeOfficialResult($request);
+        $decision = $exposeOfficialResult && $this->result_status_id !== null
+            && (! $this->relationLoaded('reviewedConditionalPass') || $this->getRelation('reviewedConditionalPass'))
+            ? \App\Support\ConditionalPass::displayStatus((int) $this->student_course_registration_id) : null;
 
         return [
             'student_course_registration_id' => $this->student_course_registration_id,
@@ -37,7 +41,7 @@ class StudentCourseRegistrationResource extends JsonResource
             'registered_by_user_id' => $this->registered_by_user_id,
             'advisor_user_id' => $this->advisor_user_id,
             'registration_status_id' => $this->registration_status_id,
-            'result_status_id' => $this->when($exposeOfficialResult, $this->result_status_id),
+            'result_status_id' => $this->when($exposeOfficialResult, $decision?->getKey() ?? $this->result_status_id),
             'notes' => $this->when($this->shouldExposeInternalNotes($request), $this->notes),
             'grade_entry_allowed' => $this->allowsGradeEntry(),
             'grade_entry_blocked_reason' => $this->allowsGradeEntry()
@@ -49,7 +53,7 @@ class StudentCourseRegistrationResource extends JsonResource
             'registration_status' => RegistrationStatusResource::make($this->whenLoaded('registrationStatus')),
             'result_status' => $this->when(
                 $exposeOfficialResult,
-                fn () => ResultStatusResource::make($this->whenLoaded('resultStatus'))
+                fn () => ResultStatusResource::make($decision ?? $this->whenLoaded('resultStatus'))
             ),
             'student_course_result' => $this->when(
                 $exposeOfficialResult && $this->relationLoaded('studentCourseResult') && $this->studentCourseResult !== null,

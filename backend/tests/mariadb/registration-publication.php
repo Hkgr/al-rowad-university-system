@@ -76,15 +76,15 @@ $oid = AcademicPlanContext::transaction(function () use ($actor, $operation) {
     $hash = hash('sha256', 'synthetic');
     $ref = ['workbook_sha256' => $hash, 'sheet' => SharedExamWorkbookSource::MARKS_SHEET, 'row' => 2];
     $ctx = ['student_id' => $r->student_id, 'course_id' => 1, 'academic_year_id' => $year, 'semester_id' => 1, 'academic_program_id' => 900];
-    $values = ['total' => '80', 'coursework' => '30', 'examinations' => ['50'], 'selected_examination_cache' => '50', 'outcome' => 'ناجح'];
-    $intent = ['source_reference' => $ref, 'source_row_hash' => $hash, 'source_values' => $values, 'context' => $ctx, 'target' => ['credit_hours' => 3], 'total_cents' => 8000,
-        'coursework_cents' => 3000, 'examination_cents' => 5000, 'outcome' => 'passed', 'examination_evidence' => SharedExaminationOutcome::inspectExamination($values)['basis']];
-    $e = SharedExaminationOutcome::evidence($intent, $hash, $hash, 1);
+    $values = ['total' => '55', 'coursework' => '30', 'examinations' => ['25'], 'selected_examination_cache' => '25', 'outcome' => 'راسب'];
+    $intent = ['source_reference' => $ref, 'source_row_hash' => $hash, 'source_values' => $values, 'context' => $ctx, 'target' => ['credit_hours' => 3], 'total_cents' => 5500,
+        'coursework_cents' => 3000, 'examination_cents' => 2500, 'outcome' => 'failed', 'examination_evidence' => SharedExaminationOutcome::inspectExamination($values)['basis']];
+    $e = SharedExaminationOutcome::evidence($intent, $hash, $hash, 2);
     $stamp = ['work_item_id' => $work, 'created_at' => now(), 'actor_user_id' => $actor->getKey(), 'student_course_registration_id' => $rid];
     $source = ['operation_id' => $operation, 'action_id' => $hash];
     DB::table(HistoricalExamSchema::WORK)->insert($stamp + $ctx + $source + ['course_offering_id' => $oid, 'kind' => 'correction_review', 'source_reference' => 'synthetic:2', 'baseline_hash' => $hash, 'proposal' => D::json(['source_evidence' => $e])]);
-    $result = DB::table('student_course_results')->insertGetId(['student_course_registration_id' => $rid, 'final_mark' => 80, 'coursework_total' => 30, 'result_status_id' => 1, 'is_deprived' => 0], 'student_course_result_id');
-    DB::table('student_course_registrations')->where('student_course_registration_id', $rid)->update(['result_status_id' => 1]);
+    $result = DB::table('student_course_results')->insertGetId(['student_course_registration_id' => $rid, 'final_mark' => 55, 'coursework_total' => 30, 'result_status_id' => 2, 'is_deprived' => 0], 'student_course_result_id');
+    DB::table('student_course_registrations')->where('student_course_registration_id', $rid)->update(['result_status_id' => 2]);
     DB::table(HistoricalExamSchema::CREDITS)->insert($stamp + $source + ['revision' => 1, 'credit_hours' => 3, 'basis' => 'reviewed_shared_source_plan', 'source_hash' => $hash]);
     $snapshot = HistoricalOutcomeGuard::snapshot($rid);
     DB::table(HistoricalExamSchema::OUTCOMES)->insert($stamp + ['revision' => 1, 'request_id' => (string) Str::uuid(), 'request_hash' => $hash, 'reason' => 'Synthetic source',
@@ -125,3 +125,57 @@ foreach (['UPDATE historical_result_publications SET final_mark=0', 'DELETE FROM
     }
 }
 echo "PASS installation / guarded preview / mixed roster / approval / replay / status / verification / scoped reads / immutable grants\n";
+
+$path = dirname(__DIR__, 2).'/database/manual/conditional-pass/';
+$check($pdo->query(file_get_contents($path.'00_preflight.sql'))->fetchObject()->result === 'READY_FOR_INSTALL', 'Conditional preflight');
+foreach (explode(';', file_get_contents($path.'01_apply.sql')) as $statement) {
+    if (trim($statement) !== '') {
+        $pdo->exec($statement);
+    }
+}
+$check($pdo->query(file_get_contents($path.'02_verify.sql'))->fetchObject()->result === 'SCHEMA_VERIFIED', 'Conditional protections');
+
+$file = sys_get_temp_dir().'/synthetic-'.Str::uuid().'.xlsm';
+try {
+    $digest = Tests\Support\TranscriptReplacementFixture::write($file, [2 => [
+        'A' => 'SYN', 'D' => '1', 'H' => 'SYN-RP-covered', 'E' => 'C1', 'F' => 'مادة 1',
+        'G' => '3', 'L' => '55', 'M' => 'ناجح شرطي', 'R' => '2200/2201',
+    ]]);
+    $cells = app(App\Services\TranscriptReplacement\TranscriptWorkbookSource::class)
+        ->consumeSelectedSheets($file, $digest, ['OutcomeofMater'], fn ($s) => iterator_to_array($s['OutcomeofMater'])[2]);
+    $pin = $review['selected'][0];
+    $scope = [['row' => 2, 'row_hash' => D::hash($cells), 'registration_id' => $pin['student_course_registration_id'],
+        'student_id' => $pin['student_id'], 'course_id' => 1, 'program_id' => 900, 'offering_id' => $oid,
+        'primary_row' => 2, 'primary_hash' => hash('sha256', 'synthetic'), 'course_title' => 'مادة 1']];
+    $student = Student::findOrFail($pin['student_id']);
+    $decisions = app(App\Services\TranscriptReplacement\ConditionalPassReview::class);
+    $readOnly = true;
+    $decision = $decisions->preview($actor, $operation, $file, $digest, $scope);
+    $check($grades->officialAttemptResultStatus($grades->officialAcademicAttempts($student)->first()) === 'failed', 'initial failure');
+    $readOnly = false;
+    $uuid = (string) Str::uuid();
+    $approve = fn () => $decisions->approve($actor, $decision, D::hash($decision), $decision['expected_revision'], $uuid, $file);
+    $receipt = $approve();
+    $check($approve() === $receipt, 'conditional replay');
+    $readOnly = true;
+    $check($decisions->verify($actor, $uuid)['status'] === 'VERIFIED', 'conditional verification');
+    $check($service->verify($actor, $id)['status'] === 'VERIFIED', 'publication verification after correction');
+    $check($grades->officialAttemptResultStatus($grades->officialAcademicAttempts($student)->first()) === 'passed', 'official pass');
+    $check($grades->calculateCgpa($student)['cgpa'] === 1.75, 'conditional CGPA');
+    $check(App\Services\Ministry\MinistryQueries::officialResults()->where('scr.student_id', $student->getKey())
+        ->value('rst.status_code') === 'passed', 'ministry projection');
+    $readOnly = false;
+    foreach (['UPDATE historical_conditional_passes SET final_mark=50', 'DELETE FROM historical_conditional_passes'] as $stmt) {
+        try {
+            $pdo->exec($stmt);
+            throw new RuntimeException('Mutable conditional pass');
+        } catch (PDOException $e) {
+            $check(str_contains($e->getMessage(), 'conditional_pass_immutable'), 'unexpected SQL error');
+        }
+    }
+    echo "PASS conditional source / approval / replay / original publication / CGPA / ministry / immutable decision\n";
+} finally {
+    if (is_file($file)) {
+        unlink($file);
+    }
+}

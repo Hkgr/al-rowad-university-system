@@ -135,6 +135,10 @@ class GradePartWorkflowService
                 })->all();
 
                 $result = $registration->studentCourseResult;
+                $officialStatus = $official ? $result?->resultStatus : null;
+                if ($officialStatus?->status_code === 'failed') {
+                    $officialStatus = \App\Support\ConditionalPass::displayStatus((int) $registration->getKey()) ?? $officialStatus;
+                }
                 $deferral = $this->supplementaryEligibility->activeValidDeferral($registration);
 
                 return [
@@ -158,9 +162,9 @@ class GradePartWorkflowService
                         'practical_total' => $result->practical_total === null ? null : (float) $result->practical_total,
                         'final_mark' => $result->final_mark === null ? null : (float) $result->final_mark,
                         'is_deprived' => (bool) $result->is_deprived,
-                        'result_status' => $result->resultStatus === null ? null : [
-                            'status_code' => $result->resultStatus->status_code,
-                            'status_name' => $result->resultStatus->status_name,
+                        'result_status' => $officialStatus === null ? null : [
+                            'status_code' => $officialStatus->status_code,
+                            'status_name' => $officialStatus->status_name,
                         ],
                     ] : null,
                 ];

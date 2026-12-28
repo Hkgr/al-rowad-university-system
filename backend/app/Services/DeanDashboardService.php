@@ -593,12 +593,7 @@ class DeanDashboardService
                 '=',
                 'dean_dash_scr.registration_status_id'
             )
-            ->leftJoin(
-                'result_statuses as dean_dash_result_st',
-                'dean_dash_result_st.result_status_id',
-                '=',
-                'student_course_results.result_status_id'
-            )
+            ->tap(fn ($query) => \App\Support\ConditionalPass::joinStatus($query, 'student_course_results', 'dean_dash_result_st', true))
             ->whereIn('dean_dash_scr.course_offering_id', $offeringIds)
             ->whereIn('dean_dash_rs.status_code', StudentCourseRegistration::HISTORICAL_ATTEMPT_STATUSES)
             ->whereNotIn('dean_dash_result_st.status_code', ['incomplete', 'pending_approval', 'withdrawn'])

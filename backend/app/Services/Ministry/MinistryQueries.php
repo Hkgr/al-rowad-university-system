@@ -2,6 +2,7 @@
 
 namespace App\Services\Ministry;
 
+use App\Support\ConditionalPass;
 use App\Support\PublishedHistoricalResult;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -136,7 +137,7 @@ final class MinistryQueries
             ->join('student_course_registrations as scr', 'scr.student_course_registration_id', '=', 'r.student_course_registration_id')
             ->join('registration_statuses as rs', 'rs.registration_status_id', '=', 'scr.registration_status_id')
             ->join('course_offerings as co', 'co.course_offering_id', '=', 'scr.course_offering_id')
-            ->join('result_statuses as rst', 'rst.result_status_id', '=', 'r.result_status_id')
+            ->tap(fn ($q) => ConditionalPass::joinStatus($q, 'r', 'rst'))
             ->join('students as s', 's.student_id', '=', 'scr.student_id')
             ->leftJoin('academic_programs as ap', 'ap.academic_program_id', '=', 's.academic_program_id')
             ->leftJoin('departments as d', 'd.department_id', '=', 'ap.department_id')

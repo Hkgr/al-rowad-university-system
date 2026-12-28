@@ -1057,4 +1057,191 @@ class SharedMarkImportTest extends HistoricalExamCompletionTest
         }
         $this->assertSame(1, DB::table('historical_result_publications')->count());
     }
+
+    private function conditionalFixture(int $mark = 55, array $overrides = [], array $other = [], bool $batch = false): array
+    {
+        DB::table('course_offerings')->where('course_offering_id', 1)->update(['status' => 'closed']);
+        $p = $this->prepared([2 => ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها',
+            'F' => 'BR111', 'H' => 'برمجة (1) C++', 'I' => 'S1', 'K' => '20',
+            'Q' => (string) ($mark - 20), 'R' => (string) $mark, 'S' => 'راسب'],
+            3 => $batch ? ['B' => '2025/2026', 'D' => 'الهندسة المعلوماتية وتقاناتها', 'F' => 'BR111', 'H' => 'برمجة (1) C++',
+                'I' => 'S2', 'K' => '20', 'Q' => '30', 'R' => '50', 'S' => 'راسب'] : ['I' => 'S2']]);
+        $this->assertSame('REVIEW_REQUIRED', $p[3]['status'], json_encode($p[3]['proposal']['blocker_counts'] ?? []));
+        $this->applyPrepared($p);
+        $this->installResultPublicationFixture();
+        $ddl = file_get_contents(database_path('manual/conditional-pass/01_apply.sql'));
+        DB::unprepared(str_replace(' ENGINE=InnoDB', '', explode('CREATE TRIGGER', $ddl)[0]));
+        DB::unprepared('CREATE TRIGGER sc_hcp_insert BEFORE INSERT ON historical_conditional_passes BEGIN UPDATE academic_catalog_control SET revision=revision+1 WHERE control_id=1; END');
+        $file = $this->path('.xlsm');
+        $row = $overrides + ['A' => 'FIE', 'E' => 'BR111', 'F' => 'برمجة (1) (C++)', 'D' => '1',
+            'G' => '3', 'H' => 'S1', 'L' => (string) $mark, 'M' => 'ناجح شرطي', 'R' => '2026/2025'];
+        if ($batch) {
+            $other[3] = ['H' => 'S2', 'L' => '50'] + $row;
+        }
+        $digest = TranscriptReplacementFixture::write($file, [2 => $row] + $other);
+        $cells = app(\App\Services\TranscriptReplacement\TranscriptWorkbookSource::class)
+            ->consumeSelectedSheets($file, $digest, ['OutcomeofMater'], fn ($s) => iterator_to_array($s['OutcomeofMater']));
+        $events = DB::table('historical_exam_outcomes')->pluck('after_values', 'student_course_registration_id');
+        $e = json_decode($events[1], true)['shared_source_outcome'];
+        $links = [['row' => 2, 'row_hash' => CompletionData::hash($cells[2]), 'registration_id' => 1,
+            'student_id' => 1, 'course_id' => 1, 'offering_id' => 1, 'program_id' => 1, 'primary_row' => 2,
+            'primary_hash' => $e['source_row_hash'], 'course_title' => 'برمجة (1) C++']];
+
+        if ($batch) {
+            $links[] = ['row' => 3, 'row_hash' => CompletionData::hash($cells[3]), 'registration_id' => 2,
+                'student_id' => 2, 'primary_row' => 3, 'primary_hash' => json_decode($events[2], true)['shared_source_outcome']['source_row_hash']] + $links[0];
+        }
+
+        return [$p[1], $p[4], $file, $digest, $links];
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_preserves_a_published_failure_as_raw_evidence(): void
+    {
+        [$actor, $import, $file, $digest, $scope] = $this->conditionalFixture();
+        $publisher = app(RegistrationPublication::class);
+        $release = $publisher->preview($actor, $import, [1]);
+        $grant = (string) Str::uuid();
+        $publisher->approve($actor, $release, CompletionData::hash($release), $release['expected_revision'], $grant);
+        $student = Student::findOrFail(1);
+        $grades = app(GradeService::class);
+        $read = fn () => $grades->getTranscript($student)['terms'][0]['courses'][0];
+        $this->assertSame('F', $read()['letter_grade']);
+        $snapshot = fn () => collect(['student_course_results', 'student_course_registrations', 'historical_exam_outcomes',
+            'registration_credit_evidence', 'student_grade_components', 'historical_result_publications', 'grade_approvals'])
+            ->map(fn ($table) => DB::table($table)->get()->toJson())->all();
+        $before = $snapshot();
+        $reviewer = app(\App\Services\TranscriptReplacement\ConditionalPassReview::class);
+        $review = $reviewer->preview($actor, $import, $file, $digest, $scope);
+        $this->assertSame([1 => 'individual'], $review['visibility']);
+        $this->assertSame(0, DB::table('historical_conditional_passes')->count());
+        $id = (string) Str::uuid();
+        $apply = fn () => $reviewer->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id, $file);
+        $saved = $apply();
+        $this->assertSame($saved, $apply());
+        $this->assertSame($saved, $reviewer->status($actor, $id));
+        $this->assertSame('VERIFIED', $reviewer->verify($actor, $id)['status']);
+        $this->assertSame('VERIFIED', $publisher->verify($actor, $grant)['status']);
+        $this->assertSame($before, $snapshot());
+        $this->assertSame(1, DB::table('historical_conditional_passes')->count());
+        $course = $read();
+        $this->assertSame('passed', $course['result_status']['status_code']);
+        $this->assertSame('ناجح شرطي', $course['result_status']['status_name']);
+        $this->assertSame('D+', $course['letter_grade']);
+        $this->assertSame(55.0, $course['final_mark']);
+        $this->assertSame(1.75, $course['grade_points']);
+        $this->assertSame(1.75, $grades->calculateGpa($student, 1, 1)['gpa']);
+        $this->assertSame(1.75, $grades->calculateCgpa($student)['cgpa']);
+        $this->assertTrue($grades->isOfficiallyPassedAttempt($grades->officialAcademicAttempts($student)->first()));
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_on_hold_stays_private_until_separate_release(): void
+    {
+        [$actor, $import, $file, $digest, $scope] = $this->conditionalFixture(50);
+        $reviewer = app(\App\Services\TranscriptReplacement\ConditionalPassReview::class);
+        $review = $reviewer->preview($actor, $import, $file, $digest, $scope);
+        $this->assertSame([1 => 'held'], $review['visibility']);
+        $reviewer->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], (string) Str::uuid(), $file);
+        $student = Student::findOrFail(1);
+        $grades = app(GradeService::class);
+        $this->assertCount(0, $grades->loadOfficialVisibleAttempts($student));
+        $publisher = app(RegistrationPublication::class);
+        $release = $publisher->preview($actor, $import, [1]);
+        $publisher->approve($actor, $release, CompletionData::hash($release), $release['expected_revision'], (string) Str::uuid());
+        $this->assertSame(1.5, $grades->calculateGpa($student, 1, 1)['gpa']);
+        $this->assertCount(0, $grades->loadOfficialVisibleAttempts(Student::findOrFail(2)));
+    }
+
+
+    public function test_historical_shared_replacement_conditional_pass_does_not_change_an_entire_offering_or_other_failures(): void
+    {
+        [$actor, $import, $file, $digest, $scope] = $this->conditionalFixture();
+        DB::table('grade_approvals')->update(['approval_status_id' => 1]);
+        $reviewer = app(\App\Services\TranscriptReplacement\ConditionalPassReview::class);
+        $review = $reviewer->preview($actor, $import, $file, $digest, $scope);
+        $this->assertSame([1 => 'offering'], $review['visibility']);
+        $id = (string) Str::uuid();
+        $reviewer->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id, $file);
+        $this->assertSame(1.75, app(GradeService::class)->calculateCgpa(Student::findOrFail(1))['cgpa']);
+        $this->assertSame(0, DB::table('historical_result_publications')->count());
+        DB::table('historical_conditional_passes')->update(['credit_hours' => 5]);
+        $this->assertSame(0.0, app(GradeService::class)->calculateCgpa(Student::findOrFail(1))['cgpa']);
+        $this->expectException(\App\Exceptions\AcademicCatalogException::class);
+        $reviewer->verify($actor, $id);
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_rejects_stale_review_and_rolls_back(): void
+    {
+        [$actor, $import, $file, $digest, $scope] = $this->conditionalFixture();
+        $reviewer = app(\App\Services\TranscriptReplacement\ConditionalPassReview::class);
+        $review = $reviewer->preview($actor, $import, $file, $digest, $scope);
+        $id = (string) Str::uuid();
+        $apply = fn () => $reviewer->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id, $file);
+        DB::unprepared("CREATE TRIGGER test_stop AFTER INSERT ON historical_conditional_passes BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+        try {
+            $apply();
+            $this->fail('Missing rollback');
+        } catch (\Illuminate\Database\QueryException $e) {
+            $this->assertStringContainsString('synthetic', $e->getMessage());
+        }
+        $this->assertSame(0, DB::table('historical_conditional_passes')->count());
+        DB::table('academic_catalog_control')->increment('revision');
+        $this->expectExceptionMessage('stale');
+        $apply();
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_rejects_wrong_number_even_when_name_and_total_match(): void
+    {
+        $args = $this->conditionalFixture(55, ['H' => 'S2']);
+        $this->expectExceptionMessage('attempt_changed');
+        app(\App\Services\TranscriptReplacement\ConditionalPassReview::class)->preview(...$args);
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_rejects_different_total(): void
+    {
+        $args = $this->conditionalFixture(55, ['L' => '56']);
+        $this->expectExceptionMessage('source_identity_changed');
+        app(\App\Services\TranscriptReplacement\ConditionalPassReview::class)->preview(...$args);
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_requires_explicit_source_verdict(): void
+    {
+        $args = $this->conditionalFixture(55, ['M' => 'راسب']);
+        $this->expectException(\InvalidArgumentException::class);
+        app(\App\Services\TranscriptReplacement\ConditionalPassReview::class)->preview(...$args);
+    }
+
+    public function test_historical_shared_replacement_conditional_pass_rejects_competing_total_in_same_period(): void
+    {
+        $args = $this->conditionalFixture(55, [], [3 => ['H' => 'S1', 'E' => 'BR111', 'L' => '55', 'R' => '2025/2026', 'M' => 'راسب']]);
+        $this->expectExceptionMessage('ambiguous');
+        app(\App\Services\TranscriptReplacement\ConditionalPassReview::class)->preview(...$args);
+    }
+
+
+    public function test_historical_shared_replacement_conditional_pass_batch_keeps_mixed_visibility_and_rejects_reuse(): void
+    {
+        [$actor, $import, $file, $digest, $scope] = $this->conditionalFixture(batch: true);
+        $publisher = app(RegistrationPublication::class);
+        $release = $publisher->preview($actor, $import, [1], [2]);
+        $publisher->approve($actor, $release, CompletionData::hash($release), $release['expected_revision'], (string) Str::uuid());
+        $reviewer = app(\App\Services\TranscriptReplacement\ConditionalPassReview::class);
+        $review = $reviewer->preview($actor, $import, $file, $digest, $scope);
+        $this->assertSame([1 => 'individual', 2 => 'held'], $review['visibility']);
+        $id = (string) Str::uuid();
+        $review = json_decode(CompletionData::json($review), true, flags: JSON_THROW_ON_ERROR);
+        $saved = $reviewer->approve($actor, $review, CompletionData::hash($review), $review['expected_revision'], $id, $file);
+        $this->assertSame(2, $saved['corrected_results']);
+        $this->assertSame(2, DB::table('historical_conditional_passes')->count());
+        $grades = app(GradeService::class);
+        $this->assertSame(1.75, $grades->calculateCgpa(Student::findOrFail(1))['cgpa']);
+        $this->assertCount(0, $grades->loadOfficialVisibleAttempts(Student::findOrFail(2)));
+        $release = $publisher->preview($actor, $import, [1]);
+        $this->assertSame([2], array_column($release['selected'], 'student_course_registration_id'));
+        $publisher->approve($actor, $release, CompletionData::hash($release), $release['expected_revision'], (string) Str::uuid());
+        $this->assertSame(1.5, $grades->calculateCgpa(Student::findOrFail(2))['cgpa']);
+        $this->assertSame('VERIFIED', $reviewer->verify($actor, $id)['status']);
+        $this->expectExceptionMessage('already_decided');
+        $reviewer->preview($actor, $import, $file, $digest, $scope);
+    }
+
 }
