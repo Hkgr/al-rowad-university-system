@@ -46,7 +46,7 @@ test('real shared builder preserves symbols, zero, missing marks, withdrawal and
 
 test('reviewed equivalences keep their mark, symbol and points with no invented breakdown in either transcript', async () => {
   const { historicalAssessmentText } = await server.ssrLoadModule('/src/features/academic-record/lib/resultSymbols.js')
-  const { paginateExamTermPairs } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
+  const { fitExamTables } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
   const course = { registration_id: 1, course_name: 'مقرر اصطناعي', course_code: 'SYN-EQ', credit_hours: 3,
     final_mark: 59, letter_grade: 'D+', grade_points: 1.75, result_status: { status_code: 'passed' },
     assessment_summary: { kind: 'shared-reviewed-equivalence.v1', coursework_mark: null, examination_mark: null, source: 'PRIVATE' } }
@@ -54,32 +54,33 @@ test('reviewed equivalences keep their mark, symbol and points with no invented 
   assert.equal(historicalAssessmentText({ ...course, assessment_summary: { kind: 'shared-examination-approved-outcome.v2' } }), '')
   const terms = [{ courses: [course] }]
   const ordinary = await exportTranscriptPdf({ academicRecord: { student: {}, transcript: { terms } } })
-  const exam = paginateExamTermPairs({ terms, availableHeight: 100000, measure: () => 10 })
-  for (const html of [ordinary.pages.join(''), exam.join('')]) {
+  const exam = fitExamTables({ terms, availableHeight: 100000, measure: () => 10 })
+  for (const html of [ordinary.pages.join(''), exam]) {
     assert.match(html, /معادلة/)
     assert.match(html, />59</)
     assert.match(html, />D\+</)
     assert.doesNotMatch(html, /PRIVATE|أعمال الفصل:|الامتحان النهائي:/)
   }
-  assert.match(exam.join(''), />1\.75</)
+  assert.match(exam, />1\.75</)
 })
 
-test('paired examination tables keep API order, pad only real terms, and give up blank slots before a page break', async () => {
-  const { paginateExamTermPairs } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
+test('paired examination tables keep API order, fit the four-level form and drop empty rows before scaling', async () => {
+  const { fitExamTables } = await server.ssrLoadModule('/src/features/exam-board/lib/examTranscriptPdf.js')
   const terms = [1, 2, 3].flatMap(year => [1, 2].map(semester => ({
     academic_year: { academic_year_id: year }, semester: { semester_order: semester, semester_id: semester },
     courses: ['Z', 'A'].map(code => ({ registration_id: code + year + semester, course_code: code })),
   })))
   const countRows = html => (html.match(/<tr class="exam-course"/g) ?? []).length
-  const pages = paginateExamTermPairs({ terms, availableHeight: 1000, measure: countRows })
-  assert.equal(pages.length, 1)
-  assert.equal(countRows(pages[0]), 2 * (9 + 9 + 8))
-  assert.deepEqual([...pages[0].matchAll(/data-exam-course-id="([^"]+)"/g)].map(match => match[1]),
+  const pages = fitExamTables({ terms, availableHeight: 1000, measure: countRows })
+  assert.equal(countRows(pages), 2 * (9 + 9 + 8 + 8))
+  assert.deepEqual([...pages.matchAll(/data-exam-course-id="([^"]+)"/g)].map(match => match[1]),
     terms.flatMap(term => term.courses.map(course => course.registration_id)))
-  const compact = paginateExamTermPairs({ terms: terms.slice(0, 4), availableHeight: 34, measure: countRows })
-  assert.equal(compact.length, 1)
-  assert.equal(countRows(compact[0]), 2 * (9 + 6))
-  const single = paginateExamTermPairs({ terms: [terms[1]], availableHeight: 1000, measure: countRows })
-  assert.equal(countRows(single[0]), 9)
-  assert.equal(single[0].match(/data-exam-term=/g).length, 1)
+  const compact = fitExamTables({ terms: terms.slice(0, 4), availableHeight: 34, measure: countRows })
+  assert.equal(countRows(compact), 8)
+  const scaled = fitExamTables({ terms, availableHeight: 6, measure: countRows })
+  assert.match(scaled, /class="exam-fit"/)
+  assert.equal(countRows(scaled), 12)
+  const single = fitExamTables({ terms: [terms[1]], availableHeight: 1000, measure: countRows })
+  assert.equal(countRows(single), 2 * (9 + 9 + 8 + 8))
+  assert.equal(single.match(/data-exam-course-id=/g).length, 2)
 })

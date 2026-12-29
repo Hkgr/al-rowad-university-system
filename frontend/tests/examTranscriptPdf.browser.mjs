@@ -13,9 +13,9 @@ const output = resolve(process.env.EXAM_TRANSCRIPT_PDF_DIR || '../docs/review-ev
 const base = process.env.EXAM_TRANSCRIPT_BROWSER_URL || 'http://127.0.0.1:5174'
 await mkdir(output, { recursive: true })
 for (const file of await readdir(output)) {
-  if (/^(short|unequal|long|states-missing|historical|withdrawal-only|default-other-offices|fresh-request)(?:-\d+\.png|-layout\.json|\.pdf)$/.test(file)) await unlink(resolve(output, file))
+  if (/^(guide|short|unequal|long|states-missing|historical|withdrawal-only|default-other-offices|fresh-request)(?:-\d+\.png|-layout\.json|\.pdf)$/.test(file)) await unlink(resolve(output, file))
 }
-const fixtures = Object.fromEntries(await Promise.all(['short', 'unequal', 'long', 'states-missing', 'historical', 'withdrawal-only'].map(async name => [
+const fixtures = Object.fromEntries(await Promise.all(['guide', 'short', 'unequal', 'long', 'states-missing', 'historical', 'withdrawal-only'].map(async name => [
   name, JSON.parse(await readFile(resolve(source, name + '.json'), 'utf8')),
 ])))
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE || '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] })
@@ -53,6 +53,11 @@ try {
         const content = page.querySelector('[data-pdf-content]')
         return {
           text: page.innerText,
+          outsideForm: [...page.querySelectorAll('.exam-pair, .exam-signatures, [data-exam-course-id]')].filter(row => {
+            const box = row.getBoundingClientRect()
+            const frame = (row.closest('.exam-fit') ?? content).getBoundingClientRect()
+            return box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.left < frame.left - 1 || box.right > frame.right + 1
+          }).length,
           courseIds: [...page.querySelectorAll('[data-exam-course-id]')].map(row => row.dataset.examCourseId),
           pairedSummaries: [...page.querySelectorAll('.exam-pair')].map(pair =>
             [...pair.querySelectorAll('.exam-summary-cell')].map(cell => cell.getBoundingClientRect().top)),
@@ -77,26 +82,41 @@ try {
       assert.ok(item.contentScrollHeight <= item.contentHeight + 2, name + ': content overflow ' + index)
       assert.deepEqual(item.overflowingCells, [], name + ': horizontally clipped cells')
       assert.ok(item.logos.every(width => width > 0), name + ': logo missing')
-      assert.ok(item.text.includes('صفحة ' + (index + 1) + ' من ' + captured.length))
+      if (exam) {
+        assert.ok(item.text.trim().endsWith(String(index + 1)))
+        assert.equal(item.logos.length, 4)
+        assert.equal(item.outsideForm, 0, name + ': clipped content')
+        assert.ok(item.text.includes('الطالب/ة المذكورة بياناته/ا'))
+        assert.ok(item.text.includes('أ. هيام ضاهر') && item.text.includes('أ.عاصم دياب') && item.text.includes('أ. بشار الشبلي'))
+      } else assert.ok(item.text.includes('صفحة ' + (index + 1) + ' من ' + captured.length))
     }
     if (exam) {
-      const expected = record.exam_export.terms.flatMap(term => term.courses.map(course => String(course.registration_id))).sort()
+      assert.equal(captured.length, 1, name + ': examination forms must always fit one A4 sheet')
+      const expected = record.exam_export.guide_terms.flatMap(term => term.courses.map(course => String(course.registration_id))).sort()
       const actual = captured.flatMap(item => item.courseIds).sort()
       assert.deepEqual(actual, expected, name + ': a course was omitted or duplicated')
+      assert.ok(captured.every(item => item.courseIds.length > 0), 'No page solely for empty form rows')
+      if (name === 'guide') {
+        assert.equal(captured.length, 1)
+        assert.ok(captured[0].text.includes('المستوى الأول الفصل الأول العام الدراسي'))
+        assert.ok(captured[0].text.includes('2023-2024'))
+        assert.deepEqual(captured[0].courseCells.map(row => row.cells[0]), ['CS112', 'IT-101', 'CS221', 'EL301'])
+        assert.equal(captured[0].courseCells[1].cells[3], '98')
+      }
       if (name === 'unequal') {
         assert.deepEqual(captured.flatMap(item => item.courseIds),
-          record.exam_export.terms.flatMap(term => term.courses.map(course => String(course.registration_id))))
+          record.exam_export.guide_terms.flatMap(term => term.courses.map(course => String(course.registration_id))))
         const [right, left] = captured[0].pairedSummaries[0]
         assert.ok(Math.abs(right - left) <= 1, 'Paired term summaries should align')
       }
       const courseCells = new Map(captured.flatMap(item => item.courseCells).map(row => [row.id, row.cells]))
-      for (const course of record.exam_export.terms.flatMap(term => term.courses)) {
+      for (const course of record.exam_export.guide_terms.flatMap(term => term.courses)) {
         const cells = courseCells.get(String(course.registration_id))
         assert.equal(cells[0], course.course_code || '', name + ': historical code changed')
         assert.equal(cells[2], course.credit_hours == null ? '' : String(Number(course.credit_hours)), name + ': applicable hours changed')
         assert.equal(cells[3], course.final_mark == null ? '' : String(Number(course.final_mark)), name + ': official mark changed')
       }
-      if (name === 'withdrawal-only') assert.deepEqual(captured.flatMap(item => item.averages), [['', '']], 'Missing GPA must remain blank')
+      if (name === 'withdrawal-only') assert.ok(captured.flatMap(item => item.averages).flat().every(value => value === ''), 'Missing GPA must remain blank')
       assert.ok(captured.every(item => item.text.includes('رئيس الجامعة') && item.text.includes('رئيس دائرة الامتحانات')))
       assert.ok(captured.every(item => item.text.includes('شؤون الطلاب رقم')), 'Keep the approved form text unchanged')
     } else {
@@ -170,7 +190,7 @@ try {
   const captured = await checkDownload('fresh-request', await uiDownload, updated)
   assert.ok(captured[0].text.includes(freshName))
   assert.ok(captured[0].text.includes('SYN-REQ-123'))
-  assert.ok(captured[0].text.includes('2024-01-02'))
+  assert.ok(captured[0].text.includes('02 / 01 / 2024'))
   assert.equal(requests.filter(request => request.method === 'GET' && request.url.endsWith('/exam-transcript')).length, 1)
   assert.ok(requests.every(request => ['GET', 'OPTIONS'].includes(request.method)), 'Export must not issue any mutation requests')
   assert.equal(await page.getByRole('dialog').count(), 0)

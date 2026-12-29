@@ -8,6 +8,7 @@ use App\Models\StudentAcademicTerm;
 use App\Models\User;
 use App\Support\HistoricalExamSchema;
 use App\Support\OfficialGradeScale;
+use App\Support\StudentBirthplace;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -29,9 +30,9 @@ class ExamStudentAcademicRecordService
      *
      * @return array<string, mixed>
      */
-    public function snapshot(Student $student, User $actor): array
+    public function snapshot(Student $student, User $actor, bool $withGuide = false): array
     {
-        $transcript = $this->grades->getTranscript($student);
+        $transcript = $this->grades->getTranscript($student, $withGuide);
         $student->loadMissing('studentStatus');
 
         try {
@@ -77,7 +78,9 @@ class ExamStudentAcademicRecordService
             );
         }
 
-        $payload = $this->snapshot($student, $actor);
+        $payload = $this->snapshot($student, $actor, withGuide: true);
+        $guideTerms = $payload['transcript']['guide_terms'];
+        unset($payload['transcript']['guide_terms']);
         $history = StudentAcademicTerm::query()
             ->where('student_id', $student->getKey())
             ->with('academicLevel')
@@ -113,9 +116,11 @@ class ExamStudentAcademicRecordService
                 'nationality' => $student->nationality,
                 'gender' => $student->gender,
                 'date_of_birth' => $student->date_of_birth?->format('Y-m-d'),
-                'place_of_birth' => \App\Support\StudentBirthplace::value($student),
+                'place_of_birth' => StudentBirthplace::value($student),
             ],
+            // Preserve actual periods for existing consumers and audit comparisons.
             'terms' => $terms,
+            'guide_terms' => $guideTerms,
             'grade_scale' => [
                 'bands' => OfficialGradeScale::BANDS,
                 'failure' => ['letter' => 'F', 'points' => 0.0, 'minimum' => 0],

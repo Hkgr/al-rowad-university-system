@@ -1,6 +1,10 @@
 # Examination transcript: workbook-style accounting rows
 
-## Approved behavior
+## Scope of this historical record
+
+The original attempt order below still describes the chronological record. The [exam office paper form](exam-board-approved-transcript.md) now uses one best attempt in the student's designated plan semester, on one A4 sheet. This supersedes the earlier print-order and pagination decisions.
+
+## Earlier behavior
 
 The user selected **show attempts in their actual semesters, count the best eligible attempt in cumulative GPA**. No attempt is moved to another academic period or removed from the stored record to reproduce the workbook macro's single-row output. Within each semester the optional private index follows the workbook's first occurrence of each course for this student.
 
