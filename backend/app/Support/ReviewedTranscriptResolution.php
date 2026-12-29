@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Services\StudentCompletion\CompletionData as Data;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Services\TranscriptReplacement\SharedMarkSupplementSource;
 use InvalidArgumentException;
 use Throwable;
@@ -126,6 +127,12 @@ final class ReviewedTranscriptResolution
             if ($mode === 'supplementary_total') {
                 self::check($reg === 'registered' && $state === 'active' && $main !== null && $main['M'] === $s['J']
                     && $cells['J'] === '-' && $main['L'] === $cells['K'] && self::mark($cells['K']) < $exam && $exam === $mark);
+            } elseif ($mode === 'supplementary_without_primary_row') {
+                $cw = self::mark($cells['J']);
+                self::check($reg === 'completed' && $state === 'active' && $main === null
+                    && ($p['primary_rows_in_period'] ?? null) === 0 && ($p['primary_numeric_rows'] ?? null) === 0
+                    && ($p['reconciliation'] ?? null) === SharedMarkImport::RECONCILIATION
+                    && $s['C'] === $cells['F'] && $cw > 0 && self::mark($cells['K']) < $exam && $cw + $exam === $mark);
             } else {
                 $cw = self::mark($cells['J']);
                 self::check($mode === 'supplementary_with_coursework' && $reg === 'completed'
@@ -193,6 +200,11 @@ final class ReviewedTranscriptResolution
             .' AND '.$p('supplementary.cells.A').'='.$cell('D').' AND '.$p('supplementary.cells.E').'='.$cell('P')
             ." AND (($mode='supplementary_total' AND $state='active' AND $ct='NULL' AND $exam=$total"
             .' AND '.$cell('J')."='-' AND ".$main('M')."=$sitting AND ".$main('L').'='.$cell('K').' AND '.$main('R')."='غير متقدم')"
+            ." OR ($mode='supplementary_without_primary_row' AND $state='active' AND $ct='INTEGER' AND $cw>0 AND $cw+$exam=$total"
+            .' AND '.$p('registration_state')."='completed' AND ".$type('secondary_supplement.primary')."='NULL'"
+            .' AND '.$p('reconciliation')."='".SharedMarkImport::RECONCILIATION."'"
+            .' AND '.$p('primary_rows_in_period')."='0' AND ".$p('primary_numeric_rows')."='0'"
+            .' AND '.$p('supplementary.cells.C').'='.$cell('F').' AND '.$cell('J')."*100=$cw AND ".$cell('K')."*100<$exam)"
             ." OR ($mode='supplementary_with_coursework' AND $ct='INTEGER' AND $cw BETWEEN 0 AND 10000 AND $cw+$exam=$total"
             .' AND '.$cell('J')."*100=$cw AND (($state='active' AND ".$main('R')."='غير متقدم') OR ($state='frozen' AND "
             .$type('secondary_supplement.primary')."='NULL'))))))"

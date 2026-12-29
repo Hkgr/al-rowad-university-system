@@ -3,7 +3,9 @@
 namespace Tests\Unit;
 
 use App\Services\StudentCompletion\CompletionData as Data;
+use App\Services\TranscriptReplacement\ReconciledAttempt;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Support\ReviewedPriorityTranscript as Recovery;
 use App\Support\SharedExaminationOutcome as Outcome;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +37,72 @@ final class ReviewedPriorityTranscriptTest extends TestCase
             'link' => ['kind' => 'exact', 'source' => 'DEMO', 'target' => 'DEMO']];
 
         return [$context, $proof];
+    }
+
+    public function test_reconciliation_keeps_different_failed_attempts_in_their_years(): void
+    {
+        [$c, $p] = $this->fixture(['P' => '2', 'K' => 3, 'L' => 23, 'M' => 'راسب']);
+        $p['approval'] = 'returned_for_correction';
+        $p['action'] = 'existing';
+        $p += ['context' => $c, 'reconciliation' => SharedMarkImport::RECONCILIATION,
+            'student_state' => 'active', 'preserve_status' => true];
+        $p['later_attempt'] = ['year' => 2022, 'id' => 11, 'mark' => 10, 'row' => 11,
+            'cells' => array_map(fn ($value) => ['value' => $value], ['D' => '3', 'H' => 'SAMPLE',
+                'R' => '2022-2023', 'E' => 'DEMO', 'L' => 10, 'P' => '1', 'M' => 'راسب'])];
+        $intent = ReconciledAttempt::intent($p, 6, $p['registration_hash'], $p['review_hash']);
+        $this->assertSame(2300, $intent['total_cents']);
+        $this->assertSame($c, $intent['context']);
+        foreach (['year' => 2021, 'mark' => 23, 'id' => 6, 'row' => 2] as $field => $value) {
+            $bad = $p;
+            $bad['later_attempt'][$field] = $value;
+            try {
+                ReconciledAttempt::intent($bad, 6, $p['registration_hash'], $p['review_hash']);
+                $this->fail('Invalid repeat accepted');
+            } catch (InvalidArgumentException $e) {
+                $this->assertSame('invalid_reconciled_periods', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_existing_zero_cannot_create_a_registration_or_be_redirected(): void
+    {
+        [$c, $p] = $this->fixture(['P' => '1', 'J' => 0, 'K' => '-', 'L' => 0, 'M' => 'راسب'], 'single');
+        $p['approval'] = 'returned_for_correction';
+        $p['action'] = 'existing';
+        $p += ['context' => $c, 'reconciliation' => SharedMarkImport::RECONCILIATION,
+            'student_state' => 'active', 'preserve_status' => true];
+        $intent = ReconciledAttempt::intent($p, 6, $p['registration_hash'], $p['review_hash']);
+        $this->assertSame(0, $intent['total_cents']);
+        $this->assertNull($intent['examination_cents']);
+        $this->expectException(InvalidArgumentException::class);
+        ReconciledAttempt::intent($p, 9, $p['registration_hash'], $p['review_hash']);
+    }
+
+    public function test_new_equivalence_requires_agreement_of_both_sources_and_the_plan(): void
+    {
+        [$c, $p] = $this->fixture(['J' => 'معادلة', 'O' => 'معادلة', 'K' => '55', 'L' => '55', 'P' => '1']);
+        $c['registration_id'] = null;
+        $p['year'] = '2021-2022';
+        $p['contract'] = Outcome::EQUIVALENCE_SOURCE;
+        $p += ['context' => $c, 'reconciliation' => SharedMarkImport::RECONCILIATION,
+            'registration_state' => 'completed', 'student_state' => 'active', 'preserve_status' => true];
+        $plan = ['C' => ['value' => 'DEMO'], 'G' => ['value' => '3']];
+        $p['plan_evidence'] = ['values' => $plan, 'row_hash' => Data::hash($plan),
+            'reference' => $p['approved_course']['plan_references'][0]];
+        $values = array_map(fn ($value) => ['value' => $value], ['B' => '2021-2022', 'I' => 'SAMPLE',
+            'E' => '3', 'F' => 'DEMO', 'K' => 'معادلة', 'L' => '55', 'Q' => '55', 'R' => '55', 'S' => 'ناجح']);
+        $p['primary_evidence'] = [['values' => $values, 'row_hash' => Data::hash($values),
+            'reference' => ['sheet' => SharedExamWorkbookSource::MARKS_SHEET, 'workbook_sha256' => $p['primary_source_sha256'], 'row' => 3]]];
+        $intent = ReconciledAttempt::intent($p, 7, $p['registration_hash'], $p['review_hash']);
+        $this->assertSame(7, $intent['context']['registration_id']);
+        $this->assertSame(5500, $intent['total_cents']);
+        $this->assertSame('passed', $intent['outcome']);
+        $this->assertNull($intent['coursework_cents']);
+        $this->assertNull($intent['examination_cents']);
+        $p['primary_evidence'][0]['values']['R']['value'] = '56';
+        $p['primary_evidence'][0]['row_hash'] = Data::hash($p['primary_evidence'][0]['values']);
+        $this->expectException(InvalidArgumentException::class);
+        ReconciledAttempt::intent($p, 7, $p['registration_hash'], $p['review_hash']);
     }
 
     public static function supported(): array

@@ -40,6 +40,7 @@ final class SharedMarkImport
     use ImportsReviewedRegistrationPairs;
     use ImportsTranscriptRecovery;
     use ImportsReviewedResolutions;
+    use ImportsReconciledAttempts;
 
     public const REVIEW = 'shared-examination-results.review.v2';
 
