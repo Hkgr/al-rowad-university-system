@@ -39,6 +39,7 @@ final class SharedMarkImport
 {
     use ImportsReviewedRegistrationPairs;
     use ImportsTranscriptRecovery;
+    use ImportsReviewedResolutions;
 
     public const REVIEW = 'shared-examination-results.review.v2';
 
@@ -495,11 +496,25 @@ final class SharedMarkImport
         }
         $history = $contract === ReviewedTranscriptHistory::SOURCE;
         $supplementary = $contract === ReviewedSupplementaryTotal::SOURCE;
-        if ($supplementary) {
+        $resolution = $contract === \App\Support\ReviewedTranscriptResolution::SOURCE;
+        if ($resolution) {
+            $this->assertResolutionTarget($actor, $intent, $batch);
+        } elseif ($supplementary) {
             $this->assertSupplementaryTarget($actor, $intent, $batch);
         } elseif ($history) {
             $this->assertHistoricalTarget($actor, $intent, $batch);
         }
+        $registrationStates = match (true) {
+            $resolution => [$proof['registration_state']],
+            $history => ['completed'],
+            $supplementary => ['registered'],
+            default => ['registered', 'completed'],
+        };
+        $studentState = match (true) {
+            $resolution => $proof['student_state'],
+            $history => $proof['student_status'],
+            default => 'active',
+        };
         $row = StudentCourseRegistration::whereKey($rid)->lockForUpdate()->sole();
         $student = Student::findOrFail($row->student_id);
         $offer = CourseOffering::findOrFail($row->course_offering_id);
@@ -514,9 +529,9 @@ final class SharedMarkImport
             || (int) $course->credit_hours !== $intent['target']['credit_hours']
             || $row->result_status_id !== null
             || ! DB::table('registration_statuses')->where('registration_status_id', $row->registration_status_id)
-                ->whereIn('status_code', $history ? ['completed'] : ($supplementary ? ['registered'] : ['registered', 'completed']))->exists()
+                ->whereIn('status_code', $registrationStates)->exists()
             || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)
-                ->where('status_code', $history ? $proof['student_status'] : 'active')->exists()) {
+                ->where('status_code', $studentState)->exists()) {
             $this->fail('transcript_target_changed');
         }
         $approvals = DB::table('grade_approvals')->join('approval_statuses', 'approval_statuses.approval_status_id', '=', 'grade_approvals.approval_status_id')
