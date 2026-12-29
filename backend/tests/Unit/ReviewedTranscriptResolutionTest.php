@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\StudentCompletion\CompletionData as Data;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
+use App\Services\TranscriptReplacement\SharedMarkImport;
 use App\Support\ReviewedTranscriptResolution as Resolution;
 use App\Support\SharedExaminationOutcome as Outcome;
 use Illuminate\Support\Facades\DB;
@@ -54,6 +55,21 @@ final class ReviewedTranscriptResolutionTest extends TestCase
                 'D' => '3', 'E' => '1', 'F' => 'SAMPLE', 'J' => '43']) : null];
 
         return [$context, $p];
+    }
+
+    public function test_completed_supplement_needs_matching_sitting_and_checked_primary_absence(): void
+    {
+        [$c, $p] = $this->fixture('supplementary_with_coursework');
+        $p['primary'] = null;
+        $p['mode'] = 'supplementary_without_primary_row';
+        $p['reconciliation'] = SharedMarkImport::RECONCILIATION;
+        $p['primary_rows_in_period'] = $p['primary_numeric_rows'] = 0;
+        $intent = Resolution::intent($c, $p);
+        $this->assertSame(5500, $intent['total_cents']);
+        $this->assertSame(4300, $intent['examination_cents']);
+        $p['primary_rows_in_period'] = 1;
+        $this->expectException(InvalidArgumentException::class);
+        Resolution::intent($c, $p);
     }
 
     public static function supported(): array
