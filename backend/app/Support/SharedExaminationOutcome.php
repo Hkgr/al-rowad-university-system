@@ -37,6 +37,7 @@ final class SharedExaminationOutcome
     {
         if (isset($intent['secondary_supplement'])) {
             [$contract, $authority] = match ($intent['secondary_supplement']['contract'] ?? null) {
+                ReviewedTranscriptResolution::SOURCE => [ReviewedTranscriptResolution::CONTRACT, ReviewedTranscriptResolution::AUTHORITY],
                 ReviewedPriorityTranscript::SOURCE => [ReviewedPriorityTranscript::CONTRACT, ReviewedPriorityTranscript::AUTHORITY],
                 ReviewedSupplementaryTotal::SOURCE => [ReviewedSupplementaryTotal::CONTRACT, ReviewedSupplementaryTotal::AUTHORITY],
                 ReviewedTranscriptHistory::SOURCE => [ReviewedTranscriptHistory::CONTRACT, ReviewedTranscriptHistory::AUTHORITY],
@@ -74,8 +75,10 @@ final class SharedExaminationOutcome
         $history = ($e['contract'] ?? null) === ReviewedTranscriptHistory::CONTRACT;
         $supplementary = ($e['contract'] ?? null) === ReviewedSupplementaryTotal::CONTRACT;
         $priority = ($e['contract'] ?? null) === ReviewedPriorityTranscript::CONTRACT;
-        $supplement = $priority || $supplementary || $history || $equivalence || $aggregate || ($e['contract'] ?? null) === self::SUPPLEMENT_CONTRACT;
+        $resolution = ($e['contract'] ?? null) === ReviewedTranscriptResolution::CONTRACT;
+        $supplement = $resolution || $priority || $supplementary || $history || $equivalence || $aggregate || ($e['contract'] ?? null) === self::SUPPLEMENT_CONTRACT;
         $authority = match (true) {
+            $resolution => ReviewedTranscriptResolution::AUTHORITY,
             $priority => ReviewedPriorityTranscript::AUTHORITY,
             $supplementary => ReviewedSupplementaryTotal::AUTHORITY,
             $history => ReviewedTranscriptHistory::AUTHORITY,
@@ -83,7 +86,7 @@ final class SharedExaminationOutcome
             $aggregate => self::TOTAL_AUTHORITY,
             default => SharedMarkSupplementSource::AUTHORITY,
         };
-        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT, self::SUPPLEMENT_CONTRACT, self::TRANSCRIPT_TOTAL, self::EQUIVALENCE, ReviewedTranscriptHistory::CONTRACT, ReviewedSupplementaryTotal::CONTRACT, ReviewedPriorityTranscript::CONTRACT], true)
+        if (! in_array($e['contract'] ?? null, [self::CONTRACT, self::REVIEWED_CONTRACT, self::SUPPLEMENT_CONTRACT, self::TRANSCRIPT_TOTAL, self::EQUIVALENCE, ReviewedTranscriptHistory::CONTRACT, ReviewedSupplementaryTotal::CONTRACT, ReviewedPriorityTranscript::CONTRACT, ReviewedTranscriptResolution::CONTRACT], true)
             || ($e['authority'] ?? null) !== ($supplement ? $authority : self::AUTHORITY)
             || ($e['source_authority'] ?? null) !== ($supplement ? $authority : SharedExamWorkbookSource::AUTHORITY)
             || ($e['ordinary_policy_recalculation'] ?? null) !== false || ($e['activities_invented'] ?? null) !== false
@@ -93,6 +96,7 @@ final class SharedExaminationOutcome
             return false;
         }
         if ($supplement && ! match (true) {
+            $resolution => ReviewedTranscriptResolution::valid($e),
             $priority => ReviewedPriorityTranscript::valid($e),
             $supplementary => ReviewedSupplementaryTotal::valid($e),
             $history => ReviewedTranscriptHistory::valid($e),
@@ -101,7 +105,7 @@ final class SharedExaminationOutcome
         }) {
             return false;
         }
-        if (($priority || $supplementary || $history || $equivalence || $aggregate) && (($e['context']['registration_id'] ?? null) !== (int) ($snapshot['registration']['student_course_registration_id'] ?? 0)
+        if (($resolution || $priority || $supplementary || $history || $equivalence || $aggregate) && (($e['context']['registration_id'] ?? null) !== (int) ($snapshot['registration']['student_course_registration_id'] ?? 0)
             || ($e['secondary_supplement']['offering_id'] ?? null) !== (int) ($snapshot['registration']['course_offering_id'] ?? 0)
             || ($e['secondary_supplement']['offering_id'] ?? null) !== (int) ($offering['course_offering_id'] ?? 0))) {
             return false;
@@ -213,7 +217,10 @@ final class SharedExaminationOutcome
 
     public static function summary(array $e): array
     {
-        return ['kind' => ($e['contract'] ?? null) === self::EQUIVALENCE ? self::EQUIVALENCE : self::CONTRACT,
+        $equivalence = ($e['contract'] ?? null) === self::EQUIVALENCE
+            || (($e['contract'] ?? null) === ReviewedTranscriptResolution::CONTRACT && ($e['secondary_supplement']['mode'] ?? null) === 'equivalence');
+
+        return ['kind' => $equivalence ? self::EQUIVALENCE : self::CONTRACT,
             'coursework_mark' => $e['coursework_cents'] === null ? null : $e['coursework_cents'] / 100,
             'coursework_max' => null, 'examination_mark' => $e['examination_cents'] === null ? null : $e['examination_cents'] / 100,
             'examination_max' => null]; // Source maxima are not invented as 40/60, and private provenance is excluded.
@@ -435,6 +442,7 @@ final class SharedExaminationOutcome
             .' AND '.$j('source_reference.workbook_sha256').'='.$j('secondary_supplement.workbook_sha256')
             .' AND '.$j('source_reference.row').'='.$j('secondary_supplement.source_row')
             .' AND '.$type('total_cents')."='INTEGER'";
+        $resolution = ReviewedTranscriptResolution::eligibilitySql($j, $type, $binding, $registration, $status);
         $priority = ReviewedPriorityTranscript::eligibilitySql($j, $type, $binding, $registration, $status);
         $supplementary = ReviewedSupplementaryTotal::eligibilitySql($j, $type, $binding, $registration, $status);
         $preserved = DB::getDriverName() === 'sqlite' ? "='TRUE'" : "='BOOLEAN' AND ".$j('secondary_supplement.preserve_status')."='true'";
@@ -482,7 +490,7 @@ final class SharedExaminationOutcome
 
         return 'EXISTS (SELECT 1 FROM '.HistoricalExamSchema::OUTCOMES." hso WHERE hso.student_course_registration_id=$registration"
             .' AND hso.revision=(SELECT MAX(last_hso.revision) FROM '.HistoricalExamSchema::OUTCOMES." last_hso WHERE last_hso.student_course_registration_id=$registration)"
-            .' AND ('.$priority.' OR '.$supplementary.' OR '.$history.' OR '.$equivalence.' OR '.$aggregate.' OR ('.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
+            .' AND ('.$resolution.' OR '.$priority.' OR '.$supplementary.' OR '.$history.' OR '.$equivalence.' OR '.$aggregate.' OR ('.$j('contract')." IN ('".self::CONTRACT."','".self::REVIEWED_CONTRACT."') AND ".$j('authority')."='".self::AUTHORITY."'"
             .' AND '.$j('source_authority')."='".SharedExamWorkbookSource::AUTHORITY."') OR (".$j('contract')."='".self::SUPPLEMENT_CONTRACT."'"
             .' AND '.$j('authority')."='".SharedMarkSupplementSource::AUTHORITY."' AND ".$j('source_authority')."='".SharedMarkSupplementSource::AUTHORITY."'"
             .' AND '.$j('secondary_supplement.contract')."='".SharedMarkSupplementSource::CONTRACT."' AND ".$j('source_reference.sheet')."='".SharedMarkSupplementSource::SHEET."'"
@@ -493,7 +501,7 @@ final class SharedExaminationOutcome
             .' AND CAST('.$j('total_cents')." AS DECIMAL(12,0))=ROUND($final*100)"
             .' AND CAST('.$j('total_cents').' AS DECIMAL(12,0)) BETWEEN 0 AND 10000'
             ." AND EXISTS(SELECT 1 FROM student_course_registrations hsr JOIN course_offerings hsoff ON hsoff.course_offering_id=hsr.course_offering_id WHERE hsr.student_course_registration_id=$registration"
-            .' AND ('.$j('contract')." NOT IN ('".self::TRANSCRIPT_TOTAL."','".self::EQUIVALENCE."','".ReviewedTranscriptHistory::CONTRACT."','".ReviewedSupplementaryTotal::CONTRACT."','".ReviewedPriorityTranscript::CONTRACT."') OR (hsr.course_offering_id=".$j('secondary_supplement.offering_id')
+            .' AND ('.$j('contract')." NOT IN ('".self::TRANSCRIPT_TOTAL."','".self::EQUIVALENCE."','".ReviewedTranscriptHistory::CONTRACT."','".ReviewedSupplementaryTotal::CONTRACT."','".ReviewedPriorityTranscript::CONTRACT."','".ReviewedTranscriptResolution::CONTRACT."') OR (hsr.course_offering_id=".$j('secondary_supplement.offering_id')
             .' AND hsr.student_id='.$j('context.student_id').'))'
             .' AND hsoff.course_id=CAST('.$j('context.course_id').' AS DECIMAL(12,0))'
             .' AND hsoff.academic_program_id=CAST('.$j('context.academic_program_id').' AS DECIMAL(12,0))'
