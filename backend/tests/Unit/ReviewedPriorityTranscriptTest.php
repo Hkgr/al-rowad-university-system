@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\StudentCompletion\CompletionData as Data;
+use App\Services\TranscriptReplacement\FrozenTranscriptCreation;
 use App\Services\TranscriptReplacement\ReconciledAttempt;
 use App\Services\TranscriptReplacement\SharedExamWorkbookSource;
 use App\Services\TranscriptReplacement\SharedMarkImport;
@@ -193,5 +194,69 @@ final class ReviewedPriorityTranscriptTest extends TestCase
         $this->assertSame(1, DB::selectOne("SELECT $sql AS eligible")->eligible);
         DB::insert("INSERT INTO registration_credit_evidence VALUES (6,2,'work',?,2,'reviewed_shared_source_plan')", [$p['workbook_sha256']]);
         $this->assertSame(0, DB::selectOne("SELECT $sql AS eligible")->eligible);
+    }
+
+    private function frozenProof(array $cells = [], string $mode = 'standard'): array
+    {
+        [$context, $proof] = $this->fixture($cells, $mode);
+        $proof['action'] = 'create';
+        $proof += ['student_state' => 'frozen', 'preserve_status' => true, 'plan' => 3, 'membership' => 7,
+            'enrollment_date' => '2020-09-11', 'frozen_decision' => FrozenTranscriptCreation::DECISION];
+
+        return [$context, $proof];
+    }
+
+    public function test_frozen_creation_is_bound_to_the_pre_allocation_review_and_keeps_missing_exam_null(): void
+    {
+        foreach ([0, 17] as $total) {
+            [$context, $proof] = $this->frozenProof(['J' => $total, 'K' => '-', 'L' => $total, 'M' => 'راسب'], 'single');
+            $before = array_replace($proof, ['registration_id' => null, 'registration_hash' => null,
+                'context_hash' => Data::hash(array_replace($context, ['registration_id' => null]))]);
+            Recovery::checkCreation(array_replace($context, ['registration_id' => null]), $before);
+            $review = ['frozen_decision' => FrozenTranscriptCreation::DECISION, 'frozen_targets' => [2 => FrozenTranscriptCreation::binding($before)]];
+            $proof['review_hash'] = Data::hash($review);
+            $intent = Recovery::intent($context, $proof);
+            $this->assertSame(100 * $total, $intent['total_cents']);
+            $this->assertSame(100 * $total, $intent['coursework_cents']);
+            $this->assertNull($intent['examination_cents']);
+            $this->assertTrue(FrozenTranscriptCreation::matchesReview($proof, $review));
+            $this->assertFalse(FrozenTranscriptCreation::matchesReview($proof, []));
+            foreach (['source_row', 'student_id', 'offering_id', 'membership', 'academic_year_id'] as $field) {
+                $changed = $proof;
+                $changed[$field]++;
+                $this->assertFalse(FrozenTranscriptCreation::matchesReview($changed, $review));
+            }
+        }
+    }
+
+    public function test_frozen_creation_keeps_the_reviewed_conditional_pass_and_does_not_authorize_an_existing_attempt(): void
+    {
+        [$context, $proof] = $this->frozenProof();
+        $intent = Recovery::intent($context, $proof);
+        $this->assertSame('passed', $intent['outcome']);
+        $this->assertSame(3500, $intent['examination_cents']);
+        $this->assertSame(5500, $intent['total_cents']);
+        $this->assertSame('ناجح شرطي', $intent['source_values']['recorded_outcome_label']);
+        $review = ['frozen_decision' => FrozenTranscriptCreation::DECISION, 'frozen_targets' => [2 => FrozenTranscriptCreation::binding($proof)]];
+        $this->assertFalse(FrozenTranscriptCreation::matchesCreation($proof, $review,
+            ['notes' => 'Existing attempt'], (object) [], 'other-operation', 1));
+    }
+
+    #[DataProvider('invalidFrozenEvidence')]
+    public function test_frozen_exception_rejects_an_unreviewed_scope(array $changes): void
+    {
+        [, $proof] = $this->frozenProof();
+        $this->expectException(InvalidArgumentException::class);
+        FrozenTranscriptCreation::binding($changes + $proof);
+    }
+
+    public static function invalidFrozenEvidence(): array
+    {
+        return [
+            [['action' => 'restore']], [['action' => 'existing']], [['frozen_decision' => 'ordinary']],
+            [['student_state' => 'dismissed']], [['student_state' => 'active']], [['preserve_status' => false]],
+            [['plan' => null]], [['membership' => 0]], [['mode' => 'single']], [['mode' => 'alternate']],
+            [['enrollment_date' => '']], [['source_cells' => ['J' => ['value' => '-']]]],
+        ];
     }
 }

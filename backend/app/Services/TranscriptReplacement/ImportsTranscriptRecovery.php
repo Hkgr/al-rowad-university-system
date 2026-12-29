@@ -45,7 +45,7 @@ trait ImportsTranscriptRecovery
             $this->fail('priority_receipt_mismatch');
         }
         $r = StudentCourseRegistration::whereKey($rid)->lockForUpdate()->sole();
-        $student = DB::table('students')->where('student_id', $r->student_id)->whereNull('deleted_at')->sole();
+        $student = DB::table('students')->where('student_id', $r->student_id)->whereNull('deleted_at')->lockForUpdate()->sole();
         $offering = DB::table('course_offerings')->where('course_offering_id', $r->course_offering_id)->sole();
         $course = DB::table('courses')->where('course_id', $offering->course_id)->sole();
         $approval = DB::table('grade_approvals as ga')->join('approval_statuses as ast', 'ast.approval_status_id', '=', 'ga.approval_status_id')
@@ -53,11 +53,19 @@ trait ImportsTranscriptRecovery
         $statuses = DB::table('registration_statuses')->where('is_active', 1)->pluck('status_code', 'registration_status_id');
         $restore = $proof['action'] === 'restore';
         $current = $statuses->get($r->registration_status_id);
+        $frozen = array_key_exists('frozen_decision', $batch['review']) || array_key_exists('frozen_decision', $proof);
+        $state = DB::table('student_statuses')->where('student_status_id', $student->student_status_id)
+            ->lockForUpdate()->value('status_code');
+        if ($state !== ($frozen ? 'frozen' : 'active')
+            || ($frozen && ! FrozenTranscriptCreation::matchesCreation(
+                $proof, $batch['review'], $r->getAttributes(), $student, $operation, (int) $actor->getKey()
+            ))) {
+            $this->fail('priority_student_scope_changed');
+        }
         if (! in_array($current, $restore ? ['dropped'] : ($proof['action'] === 'create' ? ['completed'] : ['registered', 'completed']), true)
             || $r->result_status_id !== null || Data::hash($r->getAttributes()) !== ($proof['registration_hash'] ?? null)
             || (int) $student->student_id !== $context['student_id'] || (int) $student->academic_program_id !== $context['academic_program_id']
             || SharedMarkAuthority::number($student->student_number) !== $proof['student_number']
-            || ! DB::table('student_statuses')->where('student_status_id', $student->student_status_id)->where('status_code', 'active')->exists()
             || (int) $r->course_offering_id !== $proof['offering_id'] || $offering->status !== 'closed'
             || (int) $offering->academic_program_id !== $context['academic_program_id']
             || (int) $offering->semester_id !== $context['semester_id'] || (int) $offering->academic_year_id !== $context['academic_year_id']
