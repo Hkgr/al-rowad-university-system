@@ -3,50 +3,47 @@ import { PdfPaginationError } from '../../../utils/pdfPagination'
 import { isReviewedEquivalence, resultSymbol } from '../../academic-record/lib/resultSymbols'
 import { arabicMarkWords, displayNumber, examFormPairs, examLevelLabel, examSemesterLabel, examTermSummary, EXAM_TRANSCRIPT_TEMPLATE, paperDate } from './examTranscriptModel'
 
-const PAGE = Object.freeze({ ...PDF_PAGE_CONFIGS.portrait, layoutScale: 2, marginMm: 0, footerHeightMm: 4, footerGapMm: 7 })
+const PAGE = Object.freeze({ ...PDF_PAGE_CONFIGS.portrait, layoutScale: 2, marginMm: 5, footerHeightMm: 4, footerGapMm: 1 })
 const ASSETS = ['/exam-transcript/wave.png', '/exam-transcript/university.png', '/exam-transcript/letterhead.png']
 const CSS = `<style>
-.exam-transcript{width:58.6%;margin:0 auto;font-family:"Simplified Arabic","Times New Roman",Cairo,serif;font-size:12px;line-height:1.15;color:#000;direction:rtl;font-weight:700}
+.exam-transcript{width:100%;margin:0;font-family:Cairo,sans-serif;font-size:15px;line-height:1.4;color:#000;direction:rtl;font-weight:700}
 .exam-transcript *{box-sizing:border-box}
 .exam-transcript table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;border:1px solid #111;margin:0;color:#000}
 .exam-transcript th,.exam-transcript td{border:0;border-left:1px solid #111;border-bottom:1px solid #111;padding:0 1px;vertical-align:middle;text-align:center;overflow-wrap:anywhere}
 .exam-transcript tr>:last-child{border-left:0}
 .exam-transcript tbody:last-child>tr:last-child>*,.exam-transcript tfoot>tr:last-child>*{border-bottom:0}
 .exam-transcript bdi{unicode-bidi:isolate}
-.exam-transcript .exam-head{position:relative;height:98px;margin-bottom:6px;border-bottom:1px solid #a9d18e}
+.exam-transcript .exam-head{position:relative;height:144px;margin-bottom:8px;border-bottom:1px solid #a9d18e}
 .exam-transcript .exam-head img{position:absolute;max-width:none;display:block;top:0}
-.exam-transcript .exam-head h1{position:absolute;top:24px;width:100%;font-size:30px;font-weight:700;margin:0;text-align:center}
+.exam-transcript .exam-head h1{position:absolute;top:40px;width:100%;font-size:38px;font-weight:800;margin:0;text-align:center}
 .exam-transcript .exam-head .wave-left{left:.52%;width:28.8%;height:75%;transform:scaleX(-1)}
 .exam-transcript .exam-head .wave-right{right:0;width:27.44%;height:67%}
-.exam-transcript .exam-head .university{left:0;width:15.36%;height:100%}
-.exam-transcript .exam-head .letterhead{right:.93%;top:-6.7%;width:17.08%;height:110%}
-.exam-transcript .exam-intro{border:1px solid #111;border-bottom:0;padding:3px 4px;font-size:13px;min-height:31px;display:flex;align-items:center;text-align:right}
+.exam-transcript .exam-head .university{left:0;width:14.95%;height:100%}
+.exam-transcript .exam-head .letterhead{right:.93%;top:-7%;width:15.4%;height:114%}
+.exam-transcript .exam-intro{border:1px solid #111;border-bottom:0;padding:5px 8px;font-size:16px;min-height:37px;display:flex;align-items:center;text-align:right}
 .exam-transcript .exam-identity th,.exam-transcript .exam-averages td,.exam-transcript .exam-summary-label,.exam-transcript .exam-legend th{background:#c6e0b4}
-.exam-transcript .exam-identity td{height:31px;font-size:12px}
+.exam-transcript .exam-identity td{height:36px;font-size:15px}
 .exam-transcript .exam-fit{position:relative;overflow:hidden}
 .exam-transcript .exam-fit .exam-scaled{position:absolute;top:0;right:0;transform-origin:top right;transform:scale(var(--sheet-scale))}
 .exam-transcript .exam-pair{display:grid;grid-template-columns:48.74fr 50.88fr;gap:.38%;align-items:start}
 .exam-transcript .exam-pair-aligned{align-items:stretch}
 .exam-transcript .exam-pair>div>table{border-top:0}
 .exam-transcript .exam-pair-aligned>div>table{height:100%}
-.exam-transcript .exam-term-title th,.exam-transcript .exam-term-columns th{background:#e2efda;font-size:12px;height:23px}
-.exam-transcript .exam-course td{font-size:12px;height:23px}
-.exam-transcript .exam-summary .exam-averages td{font-size:12px;height:24px}
+.exam-transcript .exam-term-title th,.exam-transcript .exam-term-columns th{background:#e2efda;font-size:15px;height:25px}
+.exam-transcript .exam-course td{font-size:15px;height:25px}
+.exam-transcript .exam-summary .exam-averages td{font-size:15px;height:26px}
 .exam-transcript .exam-summary-cell,.exam-transcript .exam-averages-cell{padding:0!important}
-.exam-transcript .exam-summary{border:0;font-size:11.5px}
-.exam-transcript .exam-summary td{height:22px}
+.exam-transcript .exam-summary{border:0;font-size:14px}
+.exam-transcript .exam-summary td{height:25px}
 .exam-transcript .exam-first-year .exam-term-title th,.exam-transcript .exam-first-year .exam-term-columns th,
 .exam-transcript .exam-first-year .exam-course td,.exam-transcript .exam-first-year .exam-averages td,
-.exam-transcript .exam-first-year .exam-summary td{height:41px;font-size:13px}
-.exam-transcript .exam-request{border:1px solid #111;border-top:0;padding:5px 4px;font-size:18px;text-align:right;overflow-wrap:anywhere}
+.exam-transcript .exam-first-year .exam-summary td{height:32px;font-size:15px}
+.exam-transcript .exam-request{border:1px solid #111;border-top:0;padding:6px 8px;font-size:17px;text-align:right;overflow-wrap:anywhere}
 .exam-transcript .exam-keys{display:grid;grid-template-columns:62% 38%}
-.exam-transcript .exam-legend{border-top:0;font-size:9px;line-height:1.18}
-.exam-transcript .exam-legend:first-child td{font-family:"Times New Roman",serif;font-size:9px}
+.exam-transcript .exam-legend{border-top:0;font-size:11px;line-height:1.35}
 .exam-transcript .exam-legend td,.exam-transcript .exam-legend th{padding:1px 0;height:28px}
-.exam-transcript .exam-note{min-height:36px;border:1px solid #111;border-top:0;color:#f00;text-align:right;padding:6px 4px;font-size:18px}
-.exam-transcript .exam-signatures{display:grid;grid-template-columns:22% 25% 31% 22%;text-align:center;font-size:11px;line-height:1.85}
-.exam-transcript .exam-signatures div:first-child{text-align:right;padding-right:2%}
-.exam-transcript .exam-signatures span{display:block;font-size:13px}
+.exam-transcript .exam-note{min-height:36px;border:1px solid #111;border-top:0;color:#f00;text-align:right;padding:6px 8px;font-size:17px}
+.exam-transcript .exam-signatures{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font-size:16px;font-weight:800;padding-top:12px;min-height:70px}
 </style>`
 
 const text = item => escapeHtml(item, '')
@@ -132,7 +129,7 @@ function ending(scale, request) {
     + '</tbody></table><table class="exam-legend">' + columns([11, 15, 11, 13, 12, 7, 21, 10]) + '<tbody>'
     + statusRows.map((cells, index) => '<tr>' + (index === 0 ? '<th>رمز الحالة</th>' : index === 1 ? '<th rowspan="2">بيان الرمز</th>' : '') + cells.map(cell => '<td>' + (index === 1 ? text(cell) : ltr(cell)) + '</td>').join('') + '</tr>').join('')
     + '</tbody></table></div><div class="exam-note">ملاحظة : أي شطب أو حك أو تعديل في هذا الكشف يلغيه</div>'
-    + '<div class="exam-signatures"><div>المسجل<span>أ. هيام ضاهر</span></div><div>المدقق<span>أ.عاصم دياب</span></div><div>رئيس دائرة الامتحانات<span>أ. بشار الشبلي</span></div><div>رئيس الجامعة</div></div>'
+    + '<div class="exam-signatures"><div>المسجل</div><div>المدقق</div><div>رئيس دائرة الامتحانات</div><div>رئيس الجامعة</div></div>'
 }
 
 function wrapped(html) {
@@ -187,8 +184,7 @@ export async function exportExamBoardTranscriptPdf({ academicRecord, request = {
     throw new Error('exam_transcript_snapshot_missing')
   }
   // Explicitly load the local Arabic font before the first layout measurement.
-  await document.fonts?.load('400 10px Cairo', 'كشف درجات')
-  await document.fonts?.load('800 12px Cairo', 'كشف درجات')
+  await Promise.all([700, 800].map(weight => document.fonts?.load(weight + ' 15px Cairo', 'كشف درجات GPA 123')))
   const student = academicRecord.student ?? {}
   const top = heading(student, presentation.identity ?? {})
   const bottom = ending(presentation.grade_scale, request)
@@ -205,6 +201,6 @@ export async function exportExamBoardTranscriptPdf({ academicRecord, request = {
       const body = fitExamTables({ terms: presentation.guide_terms, availableHeight, measure })
       return [wrapped(top + '<main>' + body + '</main>' + bottom)]
     },
-    footerHtml: ({ pageNumber }) => '<div style="font:12px serif;color:#111;text-align:center">' + pageNumber + '</div>',
+    footerHtml: ({ pageNumber }) => '<div style="font:700 13px Cairo,sans-serif;color:#111;text-align:center">' + pageNumber + '</div>',
   })
 }

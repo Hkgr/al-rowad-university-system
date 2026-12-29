@@ -51,8 +51,14 @@ try {
       if (!pages.length) return
       window.capturedPdfPages = pages.map(page => {
         const content = page.querySelector('[data-pdf-content]')
+        const form = page.querySelector('.exam-transcript')
         return {
           text: page.innerText,
+          formWidth: form?.getBoundingClientRect().width / page.getBoundingClientRect().width,
+          signatures: [...page.querySelectorAll('.exam-signatures > div')].map(cell => cell.textContent.trim()),
+          cairo: [...page.querySelectorAll('.exam-transcript, .exam-transcript h1, .exam-transcript td, .exam-transcript th, .exam-signatures, footer > div')]
+            .every(cell => getComputedStyle(cell).fontFamily.startsWith('Cairo'))
+            && document.fonts.check('700 15px Cairo', 'كشف درجات GPA 123'),
           outsideForm: [...page.querySelectorAll('.exam-pair, .exam-signatures, [data-exam-course-id]')].filter(row => {
             const box = row.getBoundingClientRect()
             const frame = (row.closest('.exam-fit') ?? content).getBoundingClientRect()
@@ -87,7 +93,9 @@ try {
         assert.equal(item.logos.length, 4)
         assert.equal(item.outsideForm, 0, name + ': clipped content')
         assert.ok(item.text.includes('الطالب/ة المذكورة بياناته/ا'))
-        assert.ok(item.text.includes('أ. هيام ضاهر') && item.text.includes('أ.عاصم دياب') && item.text.includes('أ. بشار الشبلي'))
+        assert.ok(Math.abs(item.formWidth - 200 / 210) < 0.001, name + ': unexpected side margins')
+        assert.equal(item.cairo, true, name + ': Cairo must be loaded throughout the form')
+        assert.deepEqual(item.signatures, ['المسجل', 'المدقق', 'رئيس دائرة الامتحانات', 'رئيس الجامعة'])
       } else assert.ok(item.text.includes('صفحة ' + (index + 1) + ' من ' + captured.length))
     }
     if (exam) {
