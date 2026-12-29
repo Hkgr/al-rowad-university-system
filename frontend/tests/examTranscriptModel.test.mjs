@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { arabicMarkWords, displayNumber, examSemesterLabel, examTermSummary, pairExamTerms } from '../src/features/exam-board/lib/examTranscriptModel.js'
+import { arabicMarkWords, examFormPairs, examLevelLabel, paperDate, displayNumber, examSemesterLabel, examTermSummary, pairExamTerms } from '../src/features/exam-board/lib/examTranscriptModel.js'
 
 test('known semesters have Arabic paper headings without inventing historical levels or dates', () => {
-  assert.equal(examSemesterLabel({ semester_order: 1, semester_name: 'First Semester' }), 'الفصل الدراسي الأول')
-  assert.equal(examSemesterLabel({ semester_order: 2, semester_name: 'Second Semester' }), 'الفصل الدراسي الثاني')
+  assert.equal(examSemesterLabel({ semester_order: 1, semester_name: 'First Semester' }), 'الفصل الأول')
+  assert.equal(examSemesterLabel({ semester_order: 2, semester_name: 'Second Semester' }), 'الفصل الثاني')
   assert.equal(examSemesterLabel({ semester_order: 3 }), 'الفصل الصيفي')
   assert.equal(examSemesterLabel({ semester_order: 7, semester_name: 'فصل خاص' }), 'فصل خاص')
   assert.equal(examSemesterLabel(null), '')
@@ -61,4 +61,18 @@ test('a lone second semester retains its left column and unknown years are not m
   assert.deepEqual(pairExamTerms([second]), [[null, second]])
   const unknown = [{ semester: {} }, { semester: {} }]
   assert.deepEqual(pairExamTerms(unknown), [[unknown[0], null], [unknown[1], null]])
+})
+
+test('form reserves missing levels, pairs guide years without database IDs and never invents results', () => {
+  const second = { display_year_key: '2024', level_order: 2, academic_year: { year_name: '2024-2025' }, semester: { semester_order: 2 }, courses: [{}] }
+  const years = examFormPairs([second])
+  assert.equal(years.length, 4)
+  assert.equal(examLevelLabel(years[0][0]), 'المستوى الأول')
+  assert.equal(years[1][1], second)
+  assert.equal(years[1][0].academic_year.year_name, '2024-2025')
+  assert.equal(years.flat().flatMap(term => term.courses).length, 1)
+  assert.equal(years[3][0].term_gpa, undefined)
+  assert.equal(arabicMarkWords(92), 'اثنتان وتسعون')
+  assert.equal(paperDate('2026-11-08'), '08 / 11 / 2026')
+  assert.deepEqual(examFormPairs([]), [])
 })

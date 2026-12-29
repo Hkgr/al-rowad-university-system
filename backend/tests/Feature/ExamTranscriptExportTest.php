@@ -39,6 +39,66 @@ class ExamTranscriptExportTest extends TestCase
         Sanctum::actingAs(User::findOrFail(1));
     }
 
+    public function test_paper_uses_the_best_official_attempt_in_the_guide_term_from_enrollment(): void
+    {
+        Schema::table('students', fn (Blueprint $t) => $t->date('enrollment_date')->nullable());
+        Schema::table('academic_levels', fn (Blueprint $t) => $t->integer('level_order')->nullable());
+        Schema::table('program_courses', function (Blueprint $t): void {
+            $t->integer('academic_level_id')->nullable();
+            $t->integer('recommended_semester_id')->nullable();
+        });
+        Schema::create('program_course_requirement_groups', function (Blueprint $t): void {
+            $t->integer('program_course_id');
+            $t->integer('requirement_group_id');
+        });
+        // January belongs to the academic year starting the previous September.
+        DB::table('students')->where('student_id', 1)->update(['enrollment_date' => '2024-01-08']);
+        foreach ([1 => 2025, 2 => 2023, 3 => 2024] as $id => $year) {
+            DB::table('academic_years')->updateOrInsert(['academic_year_id' => $id], [
+                'year_name' => $year.'-'.($year + 1), 'start_date' => $year.'-09-01', 'end_date' => ($year + 1).'-08-31',
+            ]);
+        }
+        // IDs deliberately do not match ordinal positions.
+        DB::table('academic_levels')->where('academic_level_id', 2)->update(['level_order' => 1]);
+        DB::table('academic_levels')->where('academic_level_id', 1)->update(['level_order' => 2]);
+        DB::table('courses')->insert([
+            ['course_id' => 2, 'course_code' => 'CS112', 'course_name' => 'مبادئ الحاسوب', 'credit_hours' => 2],
+            ['course_id' => 3, 'course_code' => 'CS221', 'course_name' => 'بنى المعطيات', 'credit_hours' => 3],
+            ['course_id' => 4, 'course_code' => 'EL301', 'course_name' => 'مقرر اختياري', 'credit_hours' => 2],
+        ]);
+        foreach ([1 => [2, 1], 2 => [2, 1], 3 => [1, 2]] as $id => [$level, $semester]) {
+            DB::table('program_courses')->insert([
+                'course_id' => $id, 'academic_program_id' => 1,
+                'academic_level_id' => $level, 'recommended_semester_id' => $semester,
+            ]);
+        }
+        ExamTranscriptFixture::attempt(1, 2, 1, 38, 'failed');
+        $best = ExamTranscriptFixture::attempt(1, 1, 2, 98);
+        ExamTranscriptFixture::attempt(2, 3, 2, 50);
+        ExamTranscriptFixture::attempt(3, 1, 1, 80);
+        ExamTranscriptFixture::attempt(4, 1, 2, 0, 'failed');
+
+        $payload = $this->getJson(self::URL)->assertOk()->json('data');
+        $terms = $payload['exam_export']['guide_terms'];
+        self::assertSame(['2023-2024', '2024-2025', '2025-2026'], array_column(array_column($terms, 'academic_year'), 'year_name'));
+        self::assertSame([1, 2, 2], array_column(array_column($terms, 'semester'), 'semester_order'));
+        self::assertSame(['CS112', 'IT-101'], array_column($terms[0]['courses'], 'course_code'));
+        self::assertSame($best, $terms[0]['courses'][1]['registration_id']);
+        self::assertSame('2025-2026', $terms[0]['courses'][1]['academic_year']['year_name']);
+        self::assertSame(2, $terms[0]['courses'][1]['semester']['semester_order']);
+        self::assertSame(98, $terms[0]['courses'][1]['final_mark']);
+        self::assertSame(15, $terms[0]['term_grade_points']);
+        self::assertSame(3, $terms[0]['term_gpa']);
+        self::assertSame('actual', $terms[2]['courses'][0]['placement']);
+        self::assertSame(0, $terms[2]['courses'][0]['final_mark']);
+        self::assertSame($payload['transcript']['summary']['cgpa'], $terms[2]['cumulative_gpa']);
+        self::assertSame(10, $terms[2]['cumulative_included_credit_hours']);
+        self::assertSame(5, $payload['transcript']['summary']['historical_attempts_count']);
+        self::assertSame(38, $payload['transcript']['terms'][0]['courses'][0]['final_mark']);
+        self::assertArrayNotHasKey('guide_terms', $payload['transcript']);
+        $this->evidence('guide', $payload);
+    }
+
     public function test_private_course_order_only_reorders_official_rows_within_each_actual_term(): void
     {
         $codes = [2 => 'Z-202', 'A-103', 'D-104', 'K-105', 'K-106', 'K-107', 'K-108', 'K-109', 'K-110'];

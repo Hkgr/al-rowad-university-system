@@ -71,7 +71,12 @@ $contract = static function (string $backendRoot): array {
         $expect(! str_contains($sources['self_controller'], $forbidden), 'Self academic-record controller accepts an untrusted student identifier: '.$forbidden);
     }
 
-    $expect(substr_count($sources['aggregate'], 'getTranscript($student)') === 1, 'Aggregate must obtain the canonical transcript exactly once.');
+    $expect(substr_count($sources['aggregate'], '->getTranscript(') === 1
+        && str_contains($sources['aggregate'], '$this->grades->getTranscript($student, $withGuide)'),
+        'Aggregate must obtain the canonical transcript exactly once.');
+    $expect(substr_count($sources['aggregate'], 'withGuide: true') === 1
+        && str_contains($sources['aggregate'], '$this->snapshot($student, $actor, withGuide: true)'),
+        'Only the exam export requests the paper guide projection.');
     $expect(substr_count($sources['aggregate'], 'getStudentRequirementProgress($student)') === 1, 'Aggregate must obtain canonical requirement progress exactly once.');
     foreach (['DB::transaction', 'beginTransaction', 'lockForUpdate', 'sharedLock'] as $forbidden) {
         $expect(! str_contains($sources['aggregate'], $forbidden), 'Read-only aggregate must not introduce transaction/locking primitive: '.$forbidden);

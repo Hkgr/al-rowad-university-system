@@ -111,7 +111,13 @@ function buildFinalPage({ geometry, bodyHtml, footerHtml }) {
 
 /** Pass 1 measures and paginates; Pass 2 builds final pages after totalPages is known. */
 export async function exportPagedHtmlToPdf({ filename, pageConfig, requiredImages = [], preparePages, footerHtml }) {
-  const geometry = pageGeometry(pageConfig)
+  // Dense stationery can lay out at twice the resolution for sub-point rules.
+  // The target sheet still uses the original physical dimensions.
+  const layout = { ...pageConfig }
+  if (pageConfig.layoutScale === 2) {
+    for (const key of ['widthMm', 'heightMm', 'marginMm', 'footerHeightMm', 'footerGapMm']) layout[key] *= 2
+  }
+  const geometry = pageGeometry(layout)
   let loadedImages = []
   let workspace = null
   const canvases = []
@@ -155,7 +161,8 @@ export async function exportPagedHtmlToPdf({ filename, pageConfig, requiredImage
       })
       canvases.push(canvas)
       if (index > 0) pdf.addPage('a4', geometry.orientation)
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, geometry.widthMm, geometry.heightMm)
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.94), 'JPEG', 0, 0, pageConfig.widthMm, pageConfig.heightMm)
+      canvas.width = canvas.height = 0
     }
     pdf.save(filename)
   } finally {

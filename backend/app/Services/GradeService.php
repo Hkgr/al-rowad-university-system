@@ -414,9 +414,9 @@ class GradeService
         });
     }
 
-    public function getTranscript(Student $student): array
+    public function getTranscript(Student $student, bool $withGuide = false): array
     {
-        if($this->historicalReadFence())return app(AcademicCatalogTransaction::class)->snapshot(fn()=>$this->getTranscript($student));
+        if($this->historicalReadFence())return app(AcademicCatalogTransaction::class)->snapshot(fn()=>$this->getTranscript($student, $withGuide));
         $student->load(['currentAcademicLevel', 'academicProgram.department.college']);
 
         $registrations = $this->loadOfficialVisibleAttempts($student);
@@ -472,13 +472,15 @@ class GradeService
             ->all();
 
         $identity = $this->officialStudentIdentity($student);
-        $cgpaEvaluation = $this->summarizeGpaCollection($this->selectBestAttempts($registrations));
+        $best = $this->transcriptEvaluations($registrations);
+        $cgpaEvaluation = TranscriptGpaPolicy::summarize($best);
         $summary = $this->officialTranscriptSummary($registrations, $cgpaEvaluation['gpa']);
 
         return array_merge($identity, [
             'student' => $identity,
             'summary' => $summary,
             'terms' => $terms,
+            ...($withGuide ? ['guide_terms' => ExamTranscriptGuide::terms($student, $best, $terms)] : []),
         ]);
     }
 

@@ -1,7 +1,7 @@
 // Presentation only. Marks, credits, symbols and GPA come from the official API.
 export const EXAM_TRANSCRIPT_TEMPLATE = 'exam-board-approved'
 
-const UNITS = ['صفر', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة']
+const UNITS = ['صفر', 'واحد', 'اثنتان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة']
 const TEENS = ['عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر']
 const TENS = ['', '', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون']
 
@@ -39,16 +39,16 @@ export function examTermSummary(term) {
 }
 
 export function examSemesterLabel(semester) {
-  return ({ 1: 'الفصل الدراسي الأول', 2: 'الفصل الدراسي الثاني', 3: 'الفصل الصيفي' })[semester?.semester_order]
+  return ({ 1: 'الفصل الأول', 2: 'الفصل الثاني', 3: 'الفصل الصيفي' })[semester?.semester_order]
     ?? semester?.semester_name ?? ''
 }
 
-// Input order is GradeService's chronology. Never infer a historical level or
-// year from the student's current level, or from an academic-year label.
+// Paper years can precede the actual attempt or extend beyond the calendar.
+// Only the backend determines placement and picks eligible attempts.
 export function pairExamTerms(terms) {
   const years = new Map()
   terms.forEach((term, index) => {
-    const key = term.academic_year?.academic_year_id ?? 'unknown-' + index
+    const key = term.display_year_key ?? term.academic_year?.academic_year_id ?? 'unknown-' + index
     if (!years.has(key)) years.set(key, [])
     years.get(key).push(term)
   })
@@ -63,4 +63,47 @@ export function pairExamTerms(terms) {
     }
   }
   return pairs
+}
+
+const levels = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن']
+
+export function examLevelLabel(term) {
+  const level = Number(term?.level_order)
+  return level > 0 ? 'المستوى ' + (levels[level - 1] ?? level) : term?.historical_academic_level ?? ''
+}
+
+// Four two-column blocks are printed on the form. Empty slots are purely
+// stationery: no invented marks, points, enrolments, years or running averages.
+export function examFormPairs(terms) {
+  const pairs = pairExamTerms(terms)
+  if (!pairs.length) return pairs
+  const blank = (level, semester, other) => ({
+    level_order: level, semester: { semester_order: semester },
+    academic_year: { year_name: other?.academic_year?.year_name }, courses: [],
+  })
+  const form = []
+  let next = 1
+  const fillThrough = last => {
+    while (next <= Math.min(last, 4)) {
+      form.push([blank(next, 1), blank(next, 2)])
+      next++
+    }
+  }
+  for (const pair of pairs) {
+    const term = pair.find(Boolean)
+    const regular = [1, 2].includes(Number(term.semester?.semester_order))
+    const level = term.level_order
+    if (level) fillThrough(level - 1)
+    if (regular) {
+      form.push([pair[0] ?? blank(level, 1, term), pair[1] ?? blank(level, 2, term)])
+      next = Math.max(next, level ?? next) + 1
+    } else form.push(pair)
+  }
+  fillThrough(4)
+  return form
+}
+
+export function paperDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
+  return match ? match[3] + ' / ' + match[2] + ' / ' + match[1] : value
 }
