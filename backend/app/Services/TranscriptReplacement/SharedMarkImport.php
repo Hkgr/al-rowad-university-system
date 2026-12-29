@@ -496,9 +496,10 @@ final class SharedMarkImport
         }
         $history = $contract === ReviewedTranscriptHistory::SOURCE;
         $supplementary = $contract === ReviewedSupplementaryTotal::SOURCE;
-        $resolution = $contract === \App\Support\ReviewedTranscriptResolution::SOURCE;
+        $examMaximum = $contract === \App\Support\ReviewedExamMaximum::SOURCE;
+        $resolution = $examMaximum || $contract === \App\Support\ReviewedTranscriptResolution::SOURCE;
         if ($resolution) {
-            $this->assertResolutionTarget($actor, $intent, $batch);
+            $this->assertResolutionTarget($actor, $intent, $batch, $examMaximum);
         } elseif ($supplementary) {
             $this->assertSupplementaryTarget($actor, $intent, $batch);
         } elseif ($history) {
