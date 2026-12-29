@@ -38,6 +38,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 final class SharedMarkImport
 {
     use ImportsReviewedRegistrationPairs;
+    use ImportsTranscriptRecovery;
 
     public const REVIEW = 'shared-examination-results.review.v2';
 
@@ -533,7 +534,7 @@ final class SharedMarkImport
         return $this->record($actor, $batch['selection_hash'], $batch['source_hash'], $intent, $operation, $reviewHash, now('UTC')->format('Y-m-d H:i:s'));
     }
 
-    private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now): array
+    private function record(User $actor, string $bundleHash, string $sourceHash, array $a, string $operation, string $reviewHash, string $now, ?int $restoreCompletedStatus = null): array
     {
         $c = $a['context'];
         $student = Student::findOrFail($c['student_id']);
@@ -589,7 +590,11 @@ final class SharedMarkImport
             'final_mark' => $decimal($a['total_cents']), 'result_status_id' => $status, 'is_deprived' => false,
             'calculated_at' => $now, 'calculated_by_user_id' => $actor->getKey(), 'result_announced_at' => null, 'created_at' => $now, 'updated_at' => $now,
         ], 'student_course_result_id');
-        DB::table('student_course_registrations')->where('student_course_registration_id', $r->getKey())->update(['result_status_id' => $status, 'updated_at' => $now]);
+        $updates = ['result_status_id' => $status, 'updated_at' => $now];
+        if ($restoreCompletedStatus !== null) {
+            $updates['registration_status_id'] = $restoreCompletedStatus;
+        }
+        DB::table('student_course_registrations')->where('student_course_registration_id', $r->getKey())->update($updates);
         DB::table(HistoricalExamSchema::CREDITS)->insert(['student_course_registration_id' => $r->getKey(), 'revision' => 1,
             'credit_hours' => $a['target']['credit_hours'], 'basis' => ($a['target']['credit_basis'] ?? 'source_plan') === 'historical_snapshot' ? 'reviewed_shared_historical_snapshot' : 'reviewed_shared_source_plan', 'work_item_id' => $work,
             'operation_id' => $operation, 'action_id' => $action, 'source_hash' => $sourceHash, 'actor_user_id' => $actor->getKey(), 'created_at' => $now]);
@@ -598,7 +603,11 @@ final class SharedMarkImport
         if (! SharedExaminationOutcome::valid($sourceEvidence, $after['snapshot'], (array) DB::table('course_offerings')->where('course_offering_id', $r->course_offering_id)->first())) {
             $this->fail('source_outcome_evidence_invalid');
         }
-        if (! $created && CompletionData::hash(array_diff_key($before['registration_full'], array_flip(['result_status_id', 'updated_at'])))
+        $expectedRegistration = $before['registration_full'];
+        if ($restoreCompletedStatus !== null) {
+            $expectedRegistration['registration_status_id'] = $restoreCompletedStatus;
+        }
+        if (! $created && CompletionData::hash(array_diff_key($expectedRegistration, array_flip(['result_status_id', 'updated_at'])))
             !== CompletionData::hash(array_diff_key($after['registration_full'], array_flip(['result_status_id', 'updated_at'])))) {
             $this->fail('historical_registration_changed');
         }
